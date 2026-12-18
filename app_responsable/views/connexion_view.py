@@ -26,8 +26,10 @@ FONCTIONNALITES = (   # reflètent les modules réels de l'application
 
 
 class ConnexionView:
-    def __init__(self, page: ft.Page, controller: ConnexionController, on_succes: Callable[[CompteResponsable], None]):
+    def __init__(self, page: ft.Page, controller: ConnexionController, on_succes: Callable[[CompteResponsable], None],
+                 *, espace: str = "Espace Responsable", fonctionnalites: tuple = FONCTIONNALITES):
         self._page, self._controller, self._on_succes = page, controller, on_succes
+        self._espace, self._fonctionnalites = espace, fonctionnalites      # réutilisée par l'application Administrateur
         self._occupe = False
         self._bloc_user = champ_texte("Nom d'utilisateur", indication="Entrez votre nom d'utilisateur",
                                       icone=ft.Icons.PERSON_OUTLINE, autofocus=True)
@@ -48,6 +50,10 @@ class ConnexionView:
     def champ_mot_de_passe(self) -> ft.TextField:
         return self._bloc_mdp.data
 
+    def annoncer(self, texte: str) -> None:
+        """Message affiché à l'ouverture (ex. session expirée)."""
+        afficher_bandeau(self._bandeau, texte, succes=False)
+
     # ---------- construction ------------------------------------------------------
     def construire(self) -> ft.Control:
         mode = mode_ecran(self._page.width)
@@ -66,7 +72,7 @@ class ConnexionView:
                          alignment=ft.Alignment.CENTER, border_radius=Rayons.MOYEN,
                          bgcolor=ft.Colors.with_opacity(0.16, Couleurs.BLANC)),
             ft.Text(texte, color=ft.Colors.with_opacity(0.92, Couleurs.BLANC), size=15, expand=True),
-        ]) for icone, texte in FONCTIONNALITES]
+        ]) for icone, texte in self._fonctionnalites]
         return ft.Container(
             expand=5 if mode == "bureau" else 4, padding=ft.Padding.symmetric(horizontal=56 if mode == "bureau" else 36, vertical=48),
             gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT,
@@ -75,7 +81,7 @@ class ConnexionView:
                 pastille_logo(taille=64),
                 ft.Text("Système de Gestion des Présences", color=Couleurs.BLANC, size=32 if mode == "bureau" else 26,
                         weight=ft.FontWeight.BOLD),
-                ft.Text("Espace Responsable", color=ft.Colors.with_opacity(0.75, Couleurs.BLANC), size=16),
+                ft.Text(self._espace, color=ft.Colors.with_opacity(0.75, Couleurs.BLANC), size=16),
                 ft.Container(height=Espaces.S),
                 *lignes,
             ]),

@@ -119,3 +119,152 @@ CREATE TABLE presence (
     PRIMARY KEY (rapport_id, etudiant_id)
 ) WITHOUT ROWID;
 CREATE INDEX idx_presence_etudiant ON presence(etudiant_id);
+
+-- =====================================================================
+-- ==== ADMINISTRATION (idempotent) ====
+-- Tout ce qui suit ce marqueur est rejoué par `python -m commun.database.mise_a_jour` sur une base
+-- existante : uniquement des CREATE ... IF NOT EXISTS. Les tables d'origine ne sont pas modifiées
+-- (aucune colonne ajoutée : les INSERT positionnels existants continuent de fonctionner) ; les
+-- informations en plus vivent dans des tables liées 1-1.
+-- =====================================================================
+
+-- Type de salle (UC24). Absente pour les salles migrées tant que l'administrateur ne l'a pas renseigné.
+CREATE TABLE IF NOT EXISTS salle_type (
+    salle_id  INTEGER PRIMARY KEY REFERENCES salle(id) ON DELETE CASCADE,
+    type      TEXT NOT NULL CHECK (type IN ('Amphithéâtre','TD','TP'))
+);
+
+-- Mot de passe de l'espace étudiant (EF-19, EF-32) ; l'identifiant de connexion est le matricule.
+CREATE TABLE IF NOT EXISTS etudiant_compte (
+    etudiant_id   INTEGER PRIMARY KEY REFERENCES etudiant(id) ON DELETE CASCADE,
+    mot_de_passe  TEXT NOT NULL                -- pbkdf2_sha256
+);
+
+-- Comptes supprimés par l'administrateur alors qu'ils ont un historique (UC20 A2) : la ligne d'origine est
+-- conservée pour ne pas effacer les présences (presence.etudiant_id est ON DELETE CASCADE).
+-- À exclure des listes, des connexions et de l'appel : utiliser les vues etudiant_actif / enseignant_actif.
+CREATE TABLE IF NOT EXISTS etudiant_archive (
+    etudiant_id  INTEGER PRIMARY KEY REFERENCES etudiant(id) ON DELETE CASCADE,
+    archive_le   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS enseignant_archive (
+    enseignant_id  INTEGER PRIMARY KEY REFERENCES enseignant(id) ON DELETE CASCADE,
+    archive_le     TEXT NOT NULL
+);
+CREATE VIEW IF NOT EXISTS etudiant_actif AS
+    SELECT * FROM etudiant WHERE id NOT IN (SELECT etudiant_id FROM etudiant_archive);
+CREATE VIEW IF NOT EXISTS enseignant_actif AS
+    SELECT * FROM enseignant WHERE id NOT IN (SELECT enseignant_id FROM enseignant_archive);
+
+CREATE TABLE IF NOT EXISTS administrateur (
+    id               INTEGER PRIMARY KEY,
+    username         TEXT NOT NULL UNIQUE,
+    mot_de_passe     TEXT NOT NULL,            -- pbkdf2_sha256 (voir commun/utils/securite.py)
+    nom              TEXT,
+    prenom           TEXT,
+    email            TEXT,
+    echecs_connexion INTEGER NOT NULL DEFAULT 0,   -- ES-04 : 5 échecs -> blocage 15 min
+    bloque_jusqu_a   TEXT                          -- 'YYYY-MM-DD HH:MM:SS' ou NULL
+);
+
+-- Agents de service : badgent au point de contrôle, sans compte sur la plateforme (EF-05, EF-20).
+CREATE TABLE IF NOT EXISTS agent (
+    id         INTEGER PRIMARY KEY,
+    nom        TEXT NOT NULL,
+    prenom     TEXT NOT NULL,
+    telephone  TEXT,
+    fonction   TEXT                            -- ménage, maintenance...
+);
+
+-- Points de contrôle IoT : au plus une salle par point, une salle peut en avoir plusieurs (EF-22).
+CREATE TABLE IF NOT EXISTS point_controle (
+    id           INTEGER PRIMARY KEY,
+    identifiant  TEXT NOT NULL UNIQUE,         -- ex. PC-A101-1
+    description  TEXT,
+    salle_id     INTEGER REFERENCES salle(id) ON DELETE SET NULL,
+    actif        INTEGER NOT NULL DEFAULT 1 CHECK (actif IN (0, 1)),
+    cle_hash     TEXT NOT NULL                 -- SHA-256 de la clé de l'équipement (ES-06), jamais la clé en clair
+);
+CREATE INDEX IF NOT EXISTS idx_point_controle_salle ON point_controle(salle_id);
+
+-- Badges RFID : exactement un porteur (étudiant, enseignant ou agent). RG-01 : un UID actif = une personne.
+CREATE TABLE IF NOT EXISTS badge (
+    id                  INTEGER PRIMARY KEY,
+    uid                 TEXT NOT NULL,         -- hexadécimal majuscule sans séparateur
+    etudiant_id         INTEGER REFERENCES etudiant(id)   ON DELETE CASCADE,
+    enseignant_id       INTEGER REFERENCES enseignant(id) ON DELETE CASCADE,
+    agent_id            INTEGER REFERENCES agent(id)      ON DELETE CASCADE,
+    actif               INTEGER NOT NULL DEFAULT 1 CHECK (actif IN (0, 1)),
+    associe_le          TEXT NOT NULL,
+    desactive_le        TEXT,
+    motif_desactivation TEXT,                  -- 'perdu' (UC23), 'compte supprimé'...
+    CHECK ((etudiant_id IS NOT NULL) + (enseignant_id IS NOT NULL) + (agent_id IS NOT NULL) = 1)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_badge_uid_actif        ON badge(uid)           WHERE actif = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_badge_etudiant_actif   ON badge(etudiant_id)   WHERE actif = 1 AND etudiant_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_badge_enseignant_actif ON badge(enseignant_id) WHERE actif = 1 AND enseignant_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_badge_agent_actif      ON badge(agent_id)      WHERE actif = 1 AND agent_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_badge_uid ON badge(uid);
+
+-- Journal des accès (EF-08, EF-25), écrit par le serveur local. Pas de clé étrangère : le journal
+-- survit à la suppression d'une salle, d'un agent ou d'un badge ; les libellés sont copiés au moment de l'accès.
+CREATE TABLE IF NOT EXISTS journal_acces (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    horodatage         TEXT NOT NULL,          -- 'YYYY-MM-DD HH:MM:SS'
+    uid                TEXT NOT NULL,
+    type_personne      TEXT CHECK (type_personne IN ('etudiant','enseignant','agent')),   -- NULL : carte inconnue
+    personne_id        INTEGER,
+    personne           TEXT,                   -- « Prénom Nom » au moment de l'accès
+    salle_id           INTEGER,
+    salle              TEXT,
+    point_controle_id  INTEGER,
+    sens               TEXT NOT NULL DEFAULT 'entree' CHECK (sens IN ('entree','sortie')),
+    decision           TEXT NOT NULL CHECK (decision IN ('autorise','refuse')),
+    motif              TEXT                    -- Carte invalide, Carte désactivée, Cours non programmé, Enseignant non arrivé...
+);
+CREATE INDEX IF NOT EXISTS idx_journal_acces_date  ON journal_acces(horodatage);
+CREATE INDEX IF NOT EXISTS idx_journal_acces_salle ON journal_acces(salle_id, horodatage);
+
+-- Historique des corrections de présence (EF-14, EF-33, UC03), écrit par l'application Enseignant.
+CREATE TABLE IF NOT EXISTS historique_correction (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    horodatage      TEXT NOT NULL,
+    enseignant_id   INTEGER,
+    auteur          TEXT NOT NULL,             -- « Prénom Nom » de l'enseignant
+    seance_id       INTEGER,
+    seance          TEXT,                      -- libellé de la séance (matière, jour, créneau, salle)
+    date_seance     TEXT,                      -- 'YYYY-MM-DD'
+    etudiant_id     INTEGER,
+    etudiant        TEXT,                      -- « matricule – Prénom Nom »
+    ancien_statut   TEXT NOT NULL,
+    nouveau_statut  TEXT NOT NULL,
+    motif           TEXT NOT NULL CHECK (length(trim(motif)) > 0)
+);
+CREATE INDEX IF NOT EXISTS idx_historique_correction_date ON historique_correction(horodatage);
+
+-- Historique des actions d'administration (EF-33), écrit dans la même transaction que l'action.
+CREATE TABLE IF NOT EXISTS historique_action (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    horodatage  TEXT NOT NULL,
+    role        TEXT NOT NULL,                 -- administrateur, responsable...
+    acteur_id   INTEGER,
+    acteur      TEXT NOT NULL,                 -- identifiant de connexion
+    action      TEXT NOT NULL,                 -- création, modification, suppression, import, connexion...
+    objet       TEXT NOT NULL,                 -- salle, badge, étudiant...
+    detail      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_historique_action_date ON historique_action(horodatage);
+
+-- ES-07 / RG-14 : journal et historiques ni modifiables ni supprimables.
+CREATE TRIGGER IF NOT EXISTS journal_acces_sans_modification BEFORE UPDATE ON journal_acces
+BEGIN SELECT RAISE(ABORT, 'Le journal des accès ne peut pas être modifié'); END;
+CREATE TRIGGER IF NOT EXISTS journal_acces_sans_suppression BEFORE DELETE ON journal_acces
+BEGIN SELECT RAISE(ABORT, 'Le journal des accès ne peut pas être supprimé'); END;
+CREATE TRIGGER IF NOT EXISTS historique_correction_sans_modification BEFORE UPDATE ON historique_correction
+BEGIN SELECT RAISE(ABORT, 'L''historique des corrections ne peut pas être modifié'); END;
+CREATE TRIGGER IF NOT EXISTS historique_correction_sans_suppression BEFORE DELETE ON historique_correction
+BEGIN SELECT RAISE(ABORT, 'L''historique des corrections ne peut pas être supprimé'); END;
+CREATE TRIGGER IF NOT EXISTS historique_action_sans_modification BEFORE UPDATE ON historique_action
+BEGIN SELECT RAISE(ABORT, 'L''historique des actions ne peut pas être modifié'); END;
+CREATE TRIGGER IF NOT EXISTS historique_action_sans_suppression BEFORE DELETE ON historique_action
+BEGIN SELECT RAISE(ABORT, 'L''historique des actions ne peut pas être supprimé'); END;

@@ -17,3 +17,8 @@ class CompteResponsable:
         """Nom d'affichage : « Prénom Nom » si connu, sinon l'identifiant."""
         complet = " ".join(p for p in (self.prenom, self.nom) if p)
         return complet or self.username
+
+
+@dataclass(frozen=True)
+class CompteAdministrateur(CompteResponsable):
+    """Compte de l'application Administrateur (mêmes champs, type distinct pour les droits)."""

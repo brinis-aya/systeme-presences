@@ -9,6 +9,9 @@ from commun.database.init_db import creer_base
 TABLES_ATTENDUES = {
     "niveau", "specialite", "matiere", "salle", "type_seance", "responsable",
     "enseignant", "etudiant", "liste", "liste_etudiant", "seance", "rapport", "presence",
+    # ajoutées par l'application Administrateur
+    "salle_type", "etudiant_compte", "etudiant_archive", "enseignant_archive",
+    "administrateur", "agent", "point_controle", "badge", "journal_acces", "historique_correction", "historique_action",
 }
 
 
