@@ -22,6 +22,20 @@ class ResponsableRepository:
         finally:
             cx.close()
 
+    def creer_si_aucun(self, username: str, mot_de_passe_hache: str) -> bool:
+        """Crée le premier compte Responsable si la table est vide. Retourne True s'il a été créé."""
+        cx = self._connecter()
+        try:
+            with cx:
+                cur = cx.execute(
+                    "INSERT INTO responsable(username, mot_de_passe) "
+                    "SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM responsable)",
+                    (username, mot_de_passe_hache),
+                )
+                return cur.rowcount == 1
+        finally:
+            cx.close()
+
     def mettre_a_jour_mot_de_passe(self, id_responsable: int, mot_de_passe_hache: str) -> None:
         cx = self._connecter()
         try:

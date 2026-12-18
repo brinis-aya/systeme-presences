@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 
 import flet as ft
 
@@ -76,6 +77,8 @@ def lancer() -> None:
     p.add_argument("--sans-navigateur", action="store_true", help="ne pas ouvrir le navigateur automatiquement")
     p.add_argument("--sans-cdn", action="store_true", help="servir le moteur de rendu localement (réseau sans accès Internet)")
     a = p.parse_args()
+    if a.sans_navigateur:
+        os.environ["FLET_FORCE_WEB_SERVER"] = "true"  # sans cela, view=None lance le mode bureau (socket) hors Linux
     ft.run(main, host=a.host, port=a.port, view=None if a.sans_navigateur else ft.AppView.WEB_BROWSER, no_cdn=a.sans_cdn)
 
 

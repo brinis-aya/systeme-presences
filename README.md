@@ -52,3 +52,11 @@ L'import est atomique, refuse une base non vide sans `--force` et ne supprime ja
     python -m pytest -q            # 218 tests : schéma, migration, authentification, écrans, structure principale, tableau de bord, bout en bout web
 Les tests de bout en bout démarrent un vrai serveur Flet sur une COPIE de la base et pilotent un client WebSocket
 qui imite le navigateur. Ils ne contrôlent pas le rendu visuel (couleurs, alignements) : à vérifier à l'œil.
+
+## Démo en ligne (GitHub Pages)
+https://brinis-aya.github.io/systeme-presences-demo/ — connexion `demo` / `demo`.
+L'application tourne dans le navigateur (Pyodide) avec une base SQLite propre à chaque visiteur, remplie de
+données fictives (`commun/database/demo.sql`) : rien n'est partagé ni conservé. Premier chargement lent (~20 s).
+Mettre à jour la démo :
+    python scripts/publier_demo.py ../demo-build     # n'embarque jamais data/ (données réelles)
+puis pousser le contenu de `../demo-build` sur la branche main de `brinis-aya/systeme-presences-demo` (dépôt public).
