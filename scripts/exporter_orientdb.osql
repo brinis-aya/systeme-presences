@@ -1,0 +1,8 @@
+# À exécuter dans la console OrientDB, sur une COPIE de la base (jamais sur l'original) :
+#   console.sh exporter_orientdb.osql
+# Les mots de passe serveur sont ceux de votre installation ; adaptez l'URL (plocal:/chemin/Presences ou remote:...).
+CONNECT remote:localhost/Presences root <mot_de_passe_serveur>
+LIST CLASSES
+EXPORT DATABASE presences.json -includeSecurity=false -includeIndexes=true
+# Sauvegardez la sortie de LIST CLASSES (effectifs) puis convertissez l'export avec
+# commun.database.migration.lecture_export (voir README).

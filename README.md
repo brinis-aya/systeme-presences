@@ -1,54 +1,54 @@
-# Système de Gestion des Présences
+# Système de présences — Python / Flet / SQLite
 
-Application de bureau pour les enseignants : elle remplace la feuille d'appel papier. L'enseignant se connecte, voit ses séances du jour, ouvre la liste d'une séance, scanne les cartes RFID des étudiants (ou saisit leur matricule), et la présence est enregistrée automatiquement. Les statistiques de présence par matière et l'export Excel sont intégrés.
-
-## Fonctionnalités
-
-- **Connexion enseignant** : identifiant + mot de passe, mots de passe hachés en SHA-256.
-- **Tableau de bord** : séances du jour, nombre de séances, accès rapide aux listes.
-- **Emploi du temps** : grille hebdomadaire par créneau, couleur selon le type de séance (cours, TD, TP), détection de la séance en cours.
-- **Prise de présence** : scan RFID ou saisie du matricule, chronomètre de séance, pause, compteur présents/total, absences marquées automatiquement, **sauvegarde automatique toutes les 2 minutes**.
-- **Listes d'étudiants** : recherche, filtrage, séances groupées par matière.
-- **Statistiques** : taux de présence par matière et par période, diagrammes circulaires et en barres.
-- **Export Excel** des rapports de présence (.xlsx).
-- **Profil** : modification des informations de l'enseignant.
-
-## Technologies
-
-| Domaine | Outils |
-|---|---|
-| Langage | Java 17 |
-| Interface | JavaFX 17 (Controls, graphiques PieChart / BarChart) |
-| Base de données | OrientDB 3.2 (NoSQL multi-modèle, graphe + documents), mode serveur distant |
-| Export | Apache POI 5.2 (fichiers Excel .xlsx) |
-| Sécurité | Hachage SHA-256 (`MessageDigest`), validation des champs et des e-mails |
-| Matériel | Lecteur RFID (saisie clavier du badge) |
-
-## Architecture
-
-Organisation **MVC + DAO** (~6 500 lignes de Java) :
+Migration de l'ancienne version JavaFX + OrientDB. Deux applications, une seule base SQLite.
 
 ```
-src/
-├── App.java          point d'entrée JavaFX
-├── Model/            Enseignant, Etudiant, Liste, Seance, Rapport, Statistiques
-├── DAO/              interfaces IxxxDAO + implémentations OrientDB (requêtes SQL OrientDB)
-├── Controller/       logique métier : authentification, accueil, emploi du temps, étudiants, statistiques
-├── View/             écrans JavaFX (connexion, interface enseignant, panneaux, dialogue de saisie)
-└── Utils/            DatabaseManager (singleton de connexion), dates, styles, validation
+commun/            code partagé : database/ models/ repositories/ utils/
+app_responsable/   services/ controllers/ views/    (en cours)
+app_enseignant/    services/ controllers/ views/    (à venir)
+data/presences.db  base partagée (non versionnée)
+tests/
 ```
 
-- **DAO avec interfaces** : on peut changer de base de données sans toucher aux contrôleurs.
-- **Singleton** pour la connexion à la base.
-- Les présences d'une séance sont stockées dans un rapport par matière et par liste.
+## Commandes
+    pip install -r requirements.txt
+    python -m commun.database.init_db          # crée data/presences.db (refuse d'écraser)
+    python -m pytest -q                        # tests du schéma
 
-## Lancer le projet
+Variable `PRESENCES_DB` : chemin alternatif de la base (les deux applications doivent pointer vers le même fichier).
 
-Les bibliothèques (`lib/`, ~580 Mo) et les fichiers compilés (`bin/`) ne sont pas dans le dépôt.
+## Lancer l'application Responsable (web)
+    python -m app_responsable                      # ouvre http://127.0.0.1:8550 dans le navigateur
+    python -m app_responsable --sans-navigateur --host 0.0.0.0 --port 8550   # serveur accessible sur le réseau
+    python -m app_responsable --sans-cdn            # moteur de rendu servi localement (réseau sans Internet)
+Compte actuel issu de la migration : `admin` (mot de passe d'origine conservé, stocké haché).
 
-1. Installer Java 17 et télécharger dans `lib/` :
-   - JavaFX SDK 17 → `lib/javafx-sdk-17.0.17/`
-   - OrientDB community 3.2.45 (jars client/core/jdbc) → `lib/`
-   - Apache POI 5.2.4 (poi, poi-ooxml et dépendances) → `lib/`
-2. Démarrer un serveur OrientDB local avec une base `Presences` (identifiants dans `src/Utils/DatabaseManager.java`).
-3. Lancer `compiler.bat` : il compile puis démarre l'application.
+## Ajouter un écran à l'application Responsable
+Les 9 sections sont déclarées dans `app_responsable/navigation.py`. Pour migrer une section : écrire sa vue
+(`app_responsable/views/…`), son contrôleur et son service, puis renseigner `fabrique=` de la `Section`
+correspondante (fonction `page -> contrôle Flet`). Tant que `fabrique` est vide, l'écran « en préparation » s'affiche.
+La structure principale (sidebar rétractable, barre supérieure, zone centrale, déconnexion) est dans `commun/utils/coque.py`
+et sera réutilisée telle quelle par l'application Enseignant.
+
+## Tableau de bord (règles de calcul)
+- Cours en cours : séance du jour actuel avec `heure_debut <= heure actuelle < heure_fin`.
+- Salle libre : salle sans cours en cours à cet instant.
+- Taux de présence : présents / (présents + absents) sur toute la table `presence`, arrondi au plus proche (0,5 vers le haut).
+  Affiché « — » tant qu'aucune présence n'est enregistrée (jamais 0 % par défaut).
+- Activité récente : les 10 dernières présences saisies. Actualisation automatique toutes les 60 s tant que l'écran est affiché.
+
+## Règles de code
+- Le SQL n'est écrit que dans `commun/repositories/`.
+- Les services portent les règles métier ; les vues Flet n'accèdent jamais à la base.
+- Toute connexion passe par `commun.database.connexion.connecter()` (clés étrangères activées).
+
+## Migration des données OrientDB (étape terminée)
+    python -m commun.database.migration [--force]   # importe data/exports_orientdb/presences_rar.json
+Produit `data/rapport_migration.md` (effectifs, corrections, anomalies, conflits, inventaire).
+L'import est atomique, refuse une base non vide sans `--force` et ne supprime jamais une donnée sans la signaler.
+`data/exports_orientdb/` contient l'export brut, l'export JSON propre et la sortie console d'origine (preuves).
+
+## Tests
+    python -m pytest -q            # 218 tests : schéma, migration, authentification, écrans, structure principale, tableau de bord, bout en bout web
+Les tests de bout en bout démarrent un vrai serveur Flet sur une COPIE de la base et pilotent un client WebSocket
+qui imite le navigateur. Ils ne contrôlent pas le rendu visuel (couleurs, alignements) : à vérifier à l'œil.
