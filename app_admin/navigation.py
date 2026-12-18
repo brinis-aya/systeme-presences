@@ -10,6 +10,7 @@ from typing import Callable
 import flet as ft
 
 from app_admin.contexte import ContexteAdmin
+from app_admin.views import organisation
 from commun.utils.navigation import Section
 
 SECTIONS: tuple[Section, ...] = (
@@ -35,8 +36,13 @@ SECTIONS: tuple[Section, ...] = (
             ft.Icons.HISTORY, "Traçabilité", perimetre="UC03, EF-33 : historique des corrections et des actions."),
 )
 
-# clé de section -> écran (page, contexte) -> contrôle ; complété au fil des écrans réalisés
-ECRANS: dict[str, Callable[[ft.Page, ContexteAdmin], ft.Control]] = {}
+# clé de section -> écran (page, contexte) -> contrôle
+ECRANS: dict[str, Callable[[ft.Page, ContexteAdmin], ft.Control]] = {
+    "salles": organisation.ecran_salles,
+    "points_controle": organisation.ecran_points,
+    "niveaux": organisation.ecran_niveaux,
+    "specialites": organisation.ecran_specialites,
+}
 
 
 def sections_pour(contexte: ContexteAdmin) -> tuple[Section, ...]:

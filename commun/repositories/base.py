@@ -9,6 +9,11 @@ from typing import Callable, Iterator
 from commun.database.connexion import connecter
 
 
+# semaine universitaire algérienne : du dimanche au jeudi, puis le samedi
+ORDRE_JOURS = ("CASE s.jour WHEN 'Dimanche' THEN 0 WHEN 'Lundi' THEN 1 WHEN 'Mardi' THEN 2 WHEN 'Mercredi' THEN 3 "
+               "WHEN 'Jeudi' THEN 4 ELSE 5 END")
+
+
 def maintenant() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
