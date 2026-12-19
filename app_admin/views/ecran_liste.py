@@ -240,7 +240,7 @@ class EcranListe:
         if len(apercu.erreurs) + len(apercu.ignorees) > 15:
             details.append(ft.Text("…", size=12))
         if apercu.valides:
-            premieres = ", ".join(" / ".join(str(v) for v in l.values() if not isinstance(v, (list, dict)))[:60] for l in apercu.valides[:3])
+            premieres = ", ".join(l.get("libelle") or " / ".join(str(v) for v in l.values() if v)[:60] for l in apercu.valides[:3])
             details.append(ft.Text(f"Aperçu : {premieres}{' …' if len(apercu.valides) > 3 else ''}", size=12, color=Couleurs.TEXTE_DOUX))
 
         def confirmer_import(e):
@@ -381,3 +381,30 @@ class Formulaire:
             afficher_bandeau(e.bandeau, message, succes=True)
         e.actualiser()
         return True
+
+
+class EcranOnglets:
+    """Plusieurs listes dans une même section, choisies par des boutons (ex. étudiants / enseignants / responsables)."""
+
+    def __init__(self, page: ft.Page, ctx: ContexteAdmin, onglets: tuple[tuple[str, str, ft.IconData, Callable[[], EcranListe]], ...]):
+        self._page, self._ctx, self._onglets = page, ctx, onglets
+        self.boutons = ft.Row(spacing=Espaces.S, wrap=True)
+        self.zone = ft.Container(expand=True)
+        self.ecran: EcranListe | None = None
+        self.choisir(onglets[0][0], mettre_a_jour=False)
+
+    def choisir(self, cle: str, mettre_a_jour: bool = True) -> None:
+        self._ctx.toucher()
+        self.ecran = next(o[3] for o in self._onglets if o[0] == cle)()
+        self.zone.content = self.ecran.construire()
+        self.boutons.controls = [
+            ft.Button(content=ft.Text(libelle), icon=icone, on_click=lambda e, c=c: self.choisir(c), height=38,
+                      style=ft.ButtonStyle(color=Couleurs.BLANC if c == cle else Couleurs.PRIMAIRE, elevation=0,
+                                           icon_color=Couleurs.BLANC if c == cle else Couleurs.PRIMAIRE,
+                                           bgcolor=Couleurs.PRIMAIRE if c == cle else Couleurs.PRIMAIRE_PALE))
+            for c, libelle, icone, _ in self._onglets]
+        if mettre_a_jour:
+            self._page.update()
+
+    def construire(self) -> ft.Control:
+        return ft.Column(expand=True, spacing=Espaces.M, controls=[self.boutons, self.zone])

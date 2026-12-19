@@ -5,8 +5,7 @@ import flet as ft
 
 from app_admin.contexte import ContexteAdmin
 from app_admin.services.utilisateur_service import UtilisateurService
-from app_admin.views.ecran_liste import Action, Champ, Colonne, ConfigListe, EcranListe, Filtre, MessageDialogue
-from commun.utils.theme import Couleurs, Espaces
+from app_admin.views.ecran_liste import Action, Champ, Colonne, ConfigListe, EcranListe, EcranOnglets, Filtre, MessageDialogue
 
 CONFIRMATION_HISTORIQUE = " Son historique de présences sera conservé (le compte est archivé)."
 
@@ -78,34 +77,13 @@ def liste_responsables(page, ctx: ContexteAdmin, s: UtilisateurService) -> Ecran
     ))
 
 
-ONGLETS = (("etudiants", "Étudiants", ft.Icons.SCHOOL_OUTLINED, liste_etudiants),
-           ("enseignants", "Enseignants", ft.Icons.BADGE_OUTLINED, liste_enseignants),
-           ("responsables", "Responsables", ft.Icons.MANAGE_ACCOUNTS_OUTLINED, liste_responsables))
-
-
-class EcranUtilisateurs:
-    def __init__(self, page: ft.Page, ctx: ContexteAdmin, service: UtilisateurService | None = None):
-        self._page, self._ctx, self._service = page, ctx, service or UtilisateurService()
-        self.onglets = ft.Row(spacing=Espaces.S)
-        self.zone = ft.Container(expand=True)
-        self.ecran: EcranListe | None = None
-        self.choisir("etudiants", mettre_a_jour=False)
-
-    def choisir(self, cle: str, mettre_a_jour: bool = True) -> None:
-        self._ctx.toucher()
-        fabrique = next(o[3] for o in ONGLETS if o[0] == cle)
-        self.ecran = fabrique(self._page, self._ctx, self._service)
-        self.zone.content = self.ecran.construire()
-        self.onglets.controls = [
-            ft.Button(content=ft.Text(libelle), icon=icone, on_click=lambda e, c=c: self.choisir(c), height=38,
-                      style=ft.ButtonStyle(color=Couleurs.BLANC if c == cle else Couleurs.PRIMAIRE, icon_color=Couleurs.BLANC if c == cle else Couleurs.PRIMAIRE,
-                                           bgcolor=Couleurs.PRIMAIRE if c == cle else Couleurs.PRIMAIRE_PALE, elevation=0))
-            for c, libelle, icone, _ in ONGLETS]
-        if mettre_a_jour:
-            self._page.update()
-
-    def construire(self) -> ft.Control:
-        return ft.Column(expand=True, spacing=Espaces.M, controls=[self.onglets, self.zone])
+def EcranUtilisateurs(page: ft.Page, ctx: ContexteAdmin, service: UtilisateurService | None = None) -> EcranOnglets:
+    s = service or UtilisateurService()
+    return EcranOnglets(page, ctx, (
+        ("etudiants", "Étudiants", ft.Icons.SCHOOL_OUTLINED, lambda: liste_etudiants(page, ctx, s)),
+        ("enseignants", "Enseignants", ft.Icons.BADGE_OUTLINED, lambda: liste_enseignants(page, ctx, s)),
+        ("responsables", "Responsables", ft.Icons.MANAGE_ACCOUNTS_OUTLINED, lambda: liste_responsables(page, ctx, s)),
+    ))
 
 
 def ecran_utilisateurs(page, ctx) -> ft.Control:
