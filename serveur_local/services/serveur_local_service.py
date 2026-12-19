@@ -158,3 +158,35 @@ class ServeurLocal:
                 self._repo.marquer_absents(s["id"], date, s["liste_id"])                                       # EF-12
             if instant >= fin + timedelta(minutes=self.seuils.sortie):
                 self._repo.marquer_sorties_non_badgees(s["id"], date)                                          # EF-15
+
+    # ---------- consultation pour le simulateur ---------------------------------------------------------
+    def points(self) -> list[tuple[int, str]]:
+        return [(r["id"], f"{r['identifiant']} — salle {r['salle'] or '(aucune)'}" + ("" if r["actif"] else " (désactivé)"))
+                for r in self._repo.points()]
+
+    def badges(self) -> list[tuple[str, str]]:
+        types = {"etudiant": "Étudiant", "enseignant": "Enseignant", "agent": "Agent"}
+        return [(r["uid"], f"{types[r['type']]} — {r['personne']} ({r['uid']})") for r in self._repo.badges_actifs()]
+
+    def seance_de_la_salle(self, point_id: int, instant: datetime) -> dict | None:
+        """Séance du jour dans la salle du point : celle en cours, sinon la prochaine, sinon la dernière."""
+        point = self._repo.point(point_id)
+        if point is None or point["salle_id"] is None:
+            return None
+        date = instant.date().isoformat()
+        seances = self._repo.seances_du_jour(jour_de(instant), salle_id=point["salle_id"])
+        if not seances:
+            return None
+        s = next((s for s in seances if instant < _a(date, s["heure_fin"]) + timedelta(minutes=self.seuils.sortie)), seances[-1])
+        jour = self._repo.seance_jour(s["id"], date)
+        return {"libelle": s["libelle"], "horaire": f"{s['heure_debut']} – {s['heure_fin']}", "enseignant": s["enseignant"],
+                "groupe": s["groupe"], "arrivee": (jour["enseignant_arrive_le"] or "")[11:16] if jour else "",
+                "enseignant_absent": bool(jour and jour["etat"] == "enseignant_absent"),
+                "etudiants": [{"etudiant": r["etudiant"], "entree": (r["entree"] or "")[11:16], "sortie": (r["sortie"] or "")[11:16],
+                               "statut": STATUTS.get(r["statut"], "—")} for r in self._repo.pointages(s["id"], date, s["liste_id"])]}
+
+    def passages(self, point_id: int) -> list:
+        return self._repo.passages(point_id)
+
+    def notifications(self) -> list:
+        return self._repo.notifications()

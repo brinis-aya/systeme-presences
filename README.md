@@ -45,6 +45,24 @@ Export Excel / PDF sur les listes. Blocage 5 échecs → 15 min, session expiré
 - `SalleService.verifier_point(identifiant, cle)` vérifie la clé d'un équipement (ES-06) ; `tracer()` (`historique_repository`) trace une action
   dans la même transaction.
 
+## Serveur local et simulateur RFID (port 8552)
+    $env:PRESENCES_DB = "$env:TEMP\essai.db"     # toujours une copie : passages et PV sont définitifs
+    python -m commun.database.mise_a_jour          # ajoute aussi les tables du serveur local
+    python -m serveur_local.simulateur             # http://127.0.0.1:8552
+
+Le simulateur est un point de contrôle virtuel : choisir le point (créé dans l'espace Administrateur), le lecteur
+d'entrée ou de sortie, un badge (associé dans l'espace Administrateur) ou un UID tapé, et régler l'horloge simulée.
+Il refuse `data/presences.db` sauf avec `--base-reelle`.
+
+Règles appliquées par `serveur_local/services/serveur_local_service.py` (`ServeurLocal.badger`, `traiter_echeances`) :
+cartes invalides / désactivées, enseignant de 15 min avant à la fin de sa séance, étudiant seulement si son groupe a la séance
+et si l'enseignant a badgé, agents à tout moment, Présent / En retard (15 min), pas de doublon, sortie jamais bloquée,
+Absent en fin de séance, Sortie non badgée (+10 min), Enseignant absent (+30 min, notifié), PV d'absence collective
+(aucun étudiant 15 min après l'arrivée de l'enseignant). Seuils dans la classe `Seuils`.
+Tables : `seance_jour` (séance datée), `pointage` (entrée, sortie, statut), `notification`, `pv_absence` (immuable).
+Non fait : API REST HTTPS des boîtiers (ES-06, `SalleService.verifier_point` est prêt), synchronisation avec le serveur en ligne,
+e-mails, écrans Responsable des notifications / PV, report des pointages vers `rapport` / `presence` (tableau de bord).
+
 ## Ajouter un écran à l'application Responsable
 Les 9 sections sont déclarées dans `app_responsable/navigation.py`. Pour migrer une section : écrire sa vue
 (`app_responsable/views/…`), son contrôleur et son service, puis renseigner `fabrique=` de la `Section`

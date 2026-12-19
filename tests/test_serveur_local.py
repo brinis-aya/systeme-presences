@@ -136,3 +136,29 @@ def test_pas_de_pv_si_un_etudiant_est_entre(srv, jeu):
     srv.badger(1, "A2A2", "entree", a("08:10"))
     srv.traiter_echeances(a("09:00"))
     assert jeu.execute("SELECT COUNT(*) FROM pv_absence").fetchone()[0] == 0
+
+
+def test_simulateur_ecran(srv, jeu):
+    from serveur_local.simulateur import Simulateur
+    from tests.outils_ui import FaussePage
+    sim = Simulateur(FaussePage(), srv)
+    sim.construire()
+    sim.date.value, sim.heure.value = LUNDI, "07:55"
+    sim.horloge_changee()
+    assert [o.key for o in sim.point.options] == ["1", "2"] and "(désactivé)" in sim.point.options[1].text
+    sim.point.value, sim.badge.value = "1", "E1E1"
+    sim.presenter()
+    assert (sim.ecran_l1.value, sim.porte.value) == ("Accès autorisé", "Porte déverrouillée")
+    sim.badge.value = "A1A1"
+    sim.avancer(25)                                                   # 08:20 : en retard
+    sim.presenter()
+    assert "En retard" in sim.ecran_l2.value
+    sim.uid.value = "dead"
+    sim.presenter()
+    assert (sim.ecran_l1.value, sim.ecran_l2.value, sim.porte.value) == ("Accès refusé", "Carte désactivée", "Porte fermée")
+    sim.avancer(60)                                                   # 09:20 puis fin de séance
+    sim.avancer(15)
+    assert pointages(jeu)[11][2] == "absent"
+    sim.heure.value = "8h"
+    sim.horloge_changee()
+    assert sim.bandeau.visible
