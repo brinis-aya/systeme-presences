@@ -87,6 +87,8 @@ class ConfigListe:
     exporter: bool = True
     recherche: str | None = "Rechercher..."
     libelle_ajout: str = "Ajouter"
+    libelle_modifier: str = "Modifier"
+    icone_modifier: ft.IconData = ft.Icons.EDIT_OUTLINED
     vide: str = "Aucun résultat"
     titre_formulaire: Callable[[dict | None], str] = lambda ligne: "Modifier" if ligne else "Ajouter"
 
@@ -295,7 +297,7 @@ class EcranListe:
             if avec_actions:
                 boutons = []
                 if c.modifier:
-                    boutons.append(ft.IconButton(ft.Icons.EDIT_OUTLINED, tooltip="Modifier", icon_color=Couleurs.PRIMAIRE,
+                    boutons.append(ft.IconButton(c.icone_modifier, tooltip=c.libelle_modifier, icon_color=Couleurs.PRIMAIRE,
                                                  on_click=lambda e, l=ligne: self.ouvrir_formulaire(l)))
                 for a in c.actions:
                     if a.visible(ligne):

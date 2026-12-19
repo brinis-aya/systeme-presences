@@ -10,7 +10,7 @@ from typing import Callable
 import flet as ft
 
 from app_admin.contexte import ContexteAdmin
-from app_admin.views import organisation, utilisateurs
+from app_admin.views import agents_badges, organisation, utilisateurs
 from commun.utils.navigation import Section
 
 SECTIONS: tuple[Section, ...] = (
@@ -39,6 +39,8 @@ SECTIONS: tuple[Section, ...] = (
 # clé de section -> écran (page, contexte) -> contrôle
 ECRANS: dict[str, Callable[[ft.Page, ContexteAdmin], ft.Control]] = {
     "utilisateurs": utilisateurs.ecran_utilisateurs,
+    "agents": agents_badges.ecran_agents,
+    "badges": agents_badges.ecran_badges,
     "salles": organisation.ecran_salles,
     "points_controle": organisation.ecran_points,
     "niveaux": organisation.ecran_niveaux,
