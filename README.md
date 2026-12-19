@@ -23,6 +23,28 @@ Variable `PRESENCES_DB` : chemin alternatif de la base (les deux applications do
     python -m app_responsable --sans-cdn            # moteur de rendu servi localement (réseau sans Internet)
 Compte actuel issu de la migration : `admin` (mot de passe d'origine conservé, stocké haché).
 
+## Application Administrateur (web, port 8551)
+    python -m commun.database.mise_a_jour                       # ajoute les tables d'administration (copie de sauvegarde d'abord)
+    python -m commun.database.mise_a_jour --creer-admin admin   # crée un compte administrateur (mot de passe demandé, 8 car. min.)
+    python -m app_admin                                         # http://127.0.0.1:8551 ; mêmes options --sans-navigateur / --sans-cdn
+
+La mise à jour est **additive et idempotente** : aucune table existante n'est modifiée, `data/presences.db` est d'abord copié en
+`presences.avant-mise-a-jour-AAAAMMJJ-HHMMSS.db`. Tables ajoutées (bloc « ADMINISTRATION » de `schema.sql`) :
+`administrateur`, `agent`, `badge`, `point_controle`, `salle_type`, `etudiant_compte`, `etudiant_archive`, `enseignant_archive`,
+`journal_acces`, `historique_correction`, `historique_action`, et les vues `etudiant_actif` / `enseignant_actif`.
+
+Écrans : utilisateurs (étudiants / enseignants / responsables), agents (+ import CSV/Excel), badges (associer, déclarer perdu, remplacer),
+salles (type, points de contrôle), points de contrôle (clé de l'équipement affichée une seule fois), niveaux (+ import), spécialités,
+emplois du temps (consultation filtrée + import, conflits salle/enseignant refusés), journal des accès, historique (corrections, actions).
+Export Excel / PDF sur les listes. Blocage 5 échecs → 15 min, session expirée après 30 min d'inactivité.
+
+À savoir pour les autres applications :
+- Un étudiant / enseignant supprimé alors qu'il a un historique est **archivé** (pas effacé) : listez via `etudiant_actif` / `enseignant_actif`.
+- `journal_acces`, `historique_correction`, `historique_action` sont en ajout seul (triggers) : le serveur local écrit `journal_acces`,
+  l'application Enseignant écrit `historique_correction` lors d'une correction ; l'administrateur les consulte.
+- `SalleService.verifier_point(identifiant, cle)` vérifie la clé d'un équipement (ES-06) ; `tracer()` (`historique_repository`) trace une action
+  dans la même transaction.
+
 ## Ajouter un écran à l'application Responsable
 Les 9 sections sont déclarées dans `app_responsable/navigation.py`. Pour migrer une section : écrire sa vue
 (`app_responsable/views/…`), son contrôleur et son service, puis renseigner `fabrique=` de la `Section`
