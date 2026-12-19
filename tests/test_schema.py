@@ -12,6 +12,8 @@ TABLES_ATTENDUES = {
     # ajoutées par l'application Administrateur
     "salle_type", "etudiant_compte", "etudiant_archive", "enseignant_archive",
     "administrateur", "agent", "point_controle", "badge", "journal_acces", "historique_correction", "historique_action",
+    # ajoutées par le serveur local
+    "seance_jour", "pointage", "notification", "pv_absence",
 }
 
 

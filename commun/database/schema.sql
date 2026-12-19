@@ -268,3 +268,58 @@ CREATE TRIGGER IF NOT EXISTS historique_action_sans_modification BEFORE UPDATE O
 BEGIN SELECT RAISE(ABORT, 'L''historique des actions ne peut pas être modifié'); END;
 CREATE TRIGGER IF NOT EXISTS historique_action_sans_suppression BEFORE DELETE ON historique_action
 BEGIN SELECT RAISE(ABORT, 'L''historique des actions ne peut pas être supprimé'); END;
+
+-- ---------- Serveur local : présences en temps réel (EF-09 à EF-18) ----------
+-- Une séance de l'emploi du temps est hebdomadaire ; seance_jour en est l'occurrence datée.
+CREATE TABLE IF NOT EXISTS seance_jour (
+    seance_id             INTEGER NOT NULL REFERENCES seance(id) ON DELETE CASCADE,
+    date_seance           TEXT NOT NULL,       -- 'YYYY-MM-DD'
+    enseignant_arrive_le  TEXT,                -- premier badgeage d'entrée de l'enseignant
+    etat                  TEXT NOT NULL DEFAULT 'normale' CHECK (etat IN ('normale','enseignant_absent')),
+    PRIMARY KEY (seance_id, date_seance)
+);
+
+-- Badgeages des étudiants : une ligne par étudiant et par séance datée (RG-06 : pas de doublon).
+-- Modifiable : l'enseignant corrige le statut (EF-14), la correction est historisée dans historique_correction.
+CREATE TABLE IF NOT EXISTS pointage (
+    seance_id    INTEGER NOT NULL,
+    date_seance  TEXT NOT NULL,
+    etudiant_id  INTEGER NOT NULL REFERENCES etudiant(id) ON DELETE CASCADE,
+    entree       TEXT,                         -- NULL : absent
+    sortie       TEXT,
+    statut       TEXT NOT NULL CHECK (statut IN ('present','en_retard','absent','sortie_non_badgee')),
+    PRIMARY KEY (seance_id, date_seance, etudiant_id),
+    FOREIGN KEY (seance_id, date_seance) REFERENCES seance_jour(seance_id, date_seance) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_pointage_etudiant ON pointage(etudiant_id, date_seance);
+
+-- Notifications pour le responsable du département (EF-16, EF-17, EF-18) ; une seule par séance et par type.
+CREATE TABLE IF NOT EXISTS notification (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    horodatage   TEXT NOT NULL,
+    type         TEXT NOT NULL CHECK (type IN ('enseignant_absent','pv_absence_collective')),
+    seance_id    INTEGER,
+    date_seance  TEXT NOT NULL,
+    message      TEXT NOT NULL,
+    lue          INTEGER NOT NULL DEFAULT 0 CHECK (lue IN (0, 1)),
+    UNIQUE (type, seance_id, date_seance)
+);
+
+-- PV d'absence collective (EF-17, RG-10). Libellés copiés : le PV reste lisible si la séance change. RG-14 : immuable.
+CREATE TABLE IF NOT EXISTS pv_absence (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    horodatage            TEXT NOT NULL,
+    seance_id             INTEGER NOT NULL,
+    date_seance           TEXT NOT NULL,
+    seance                TEXT NOT NULL,       -- « Matière TYPE, Lundi 08:00-09:30 »
+    enseignant            TEXT NOT NULL,
+    groupe                TEXT NOT NULL,
+    salle                 TEXT NOT NULL,
+    enseignant_arrive_le  TEXT NOT NULL,
+    effectif              INTEGER NOT NULL,    -- étudiants attendus
+    UNIQUE (seance_id, date_seance)
+);
+CREATE TRIGGER IF NOT EXISTS pv_absence_sans_modification BEFORE UPDATE ON pv_absence
+BEGIN SELECT RAISE(ABORT, 'Un PV d''absence ne peut pas être modifié'); END;
+CREATE TRIGGER IF NOT EXISTS pv_absence_sans_suppression BEFORE DELETE ON pv_absence
+BEGIN SELECT RAISE(ABORT, 'Un PV d''absence ne peut pas être supprimé'); END;
