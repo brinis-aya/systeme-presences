@@ -1,0 +1,8 @@
+flet>=1.1,<2
+flet-web>=1.1,<2
+openpyxl>=3.1
+pytest>=8
+websockets>=12
+msgpack>=1.0
+psycopg2-binary>=2.9
+python-dotenv>=1.0

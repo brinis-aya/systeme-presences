@@ -1,0 +1,13 @@
+# Secrets : jamais versionnés (copier .env.example en .env et le remplir localement)
+.env
+
+# Données réelles des étudiants : ne jamais publier
+data/*.db
+data/exports/
+data/exports_orientdb/
+data/rapport_migration.md
+
+# Fichiers générés par Python et pytest
+__pycache__/
+*.pyc
+.pytest_cache/
