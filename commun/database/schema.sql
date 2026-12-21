@@ -1,10 +1,8 @@
--- =====================================================================
 -- Système de présences : schéma SQLite partagé (Responsable + Enseignant)
 -- Fichier cible : data/presences.db
 -- Pragmas à appliquer à CHAQUE connexion (voir commun/database/connexion.py) :
 --   PRAGMA foreign_keys = ON;  PRAGMA busy_timeout = 5000;
 -- Pragma persistant (posé à la création) : PRAGMA journal_mode = WAL;
--- =====================================================================
 
 PRAGMA foreign_keys = ON;
 
@@ -112,21 +110,21 @@ CREATE INDEX idx_rapport_matiere_liste ON rapport(matiere_id, liste_id, date_sai
 CREATE INDEX idx_rapport_date          ON rapport(date_saisie);
 
 -- Remplace Rapport.presences (texte matricule -> statut)
+-- statut : present | retard | absent. Les colonnes restent (rapport_id, etudiant_id, statut) :
+-- un INSERT positionnel à 3 valeurs continue de fonctionner.
 CREATE TABLE presence (
     rapport_id   INTEGER NOT NULL REFERENCES rapport(id)  ON DELETE CASCADE,
     etudiant_id  INTEGER NOT NULL REFERENCES etudiant(id) ON DELETE CASCADE,
-    statut       TEXT NOT NULL CHECK (statut IN ('present','absent')),
+    statut       TEXT NOT NULL CHECK (statut IN ('present','absent','retard')),
     PRIMARY KEY (rapport_id, etudiant_id)
 ) WITHOUT ROWID;
 CREATE INDEX idx_presence_etudiant ON presence(etudiant_id);
 
--- =====================================================================
 -- ==== ADMINISTRATION (idempotent) ====
 -- Tout ce qui suit ce marqueur est rejoué par `python -m commun.database.mise_a_jour` sur une base
 -- existante : uniquement des CREATE ... IF NOT EXISTS. Les tables d'origine ne sont pas modifiées
 -- (aucune colonne ajoutée : les INSERT positionnels existants continuent de fonctionner) ; les
 -- informations en plus vivent dans des tables liées 1-1.
--- =====================================================================
 
 -- Type de salle (UC24). Absente pour les salles migrées tant que l'administrateur ne l'a pas renseigné.
 CREATE TABLE IF NOT EXISTS salle_type (
@@ -323,3 +321,33 @@ CREATE TRIGGER IF NOT EXISTS pv_absence_sans_modification BEFORE UPDATE ON pv_ab
 BEGIN SELECT RAISE(ABORT, 'Un PV d''absence ne peut pas être modifié'); END;
 CREATE TRIGGER IF NOT EXISTS pv_absence_sans_suppression BEFORE DELETE ON pv_absence
 BEGIN SELECT RAISE(ABORT, 'Un PV d''absence ne peut pas être supprimé'); END;
+-- Détails facultatifs d'une présence (0 ou 1 ligne par présence) :
+-- minutes de retard, heure du badge, origine de la donnée.
+CREATE TABLE IF NOT EXISTS presence_detail (
+    rapport_id     INTEGER NOT NULL,
+    etudiant_id    INTEGER NOT NULL,
+    minutes_retard INTEGER CHECK (minutes_retard IS NULL OR minutes_retard > 0),
+    heure_badge    TEXT,                                   -- 'YYYY-MM-DD HH:MM:SS'
+    source         TEXT NOT NULL DEFAULT 'badge' CHECK (source IN ('badge','manuel')),
+    PRIMARY KEY (rapport_id, etudiant_id),
+    FOREIGN KEY (rapport_id, etudiant_id) REFERENCES presence(rapport_id, etudiant_id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+-- Traçabilité : une ligne par modification manuelle d'une présence (consultable par le Responsable).
+CREATE TABLE IF NOT EXISTS presence_journal (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    rapport_id        INTEGER NOT NULL REFERENCES rapport(id)  ON DELETE CASCADE,
+    etudiant_id       INTEGER NOT NULL REFERENCES etudiant(id) ON DELETE CASCADE,
+    enseignant_id     INTEGER REFERENCES enseignant(id) ON DELETE SET NULL,
+    ancien_statut     TEXT CHECK (ancien_statut IS NULL OR ancien_statut IN ('present','absent','retard')),
+    ancien_minutes    INTEGER,
+    nouveau_statut    TEXT NOT NULL CHECK (nouveau_statut IN ('present','absent','retard')),
+    nouveau_minutes   INTEGER,
+    motif             TEXT,
+    date_modification TEXT NOT NULL                        -- 'YYYY-MM-DD HH:MM:SS'
+);
+CREATE INDEX IF NOT EXISTS idx_journal_rapport
+    ON presence_journal(rapport_id, etudiant_id);
+
+CREATE INDEX IF NOT EXISTS idx_journal_enseignant
+    ON presence_journal(enseignant_id, date_modification);

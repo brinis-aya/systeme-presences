@@ -9,10 +9,16 @@ from commun.database.init_db import creer_base
 TABLES_ATTENDUES = {
     "niveau", "specialite", "matiere", "salle", "type_seance", "responsable",
     "enseignant", "etudiant", "liste", "liste_etudiant", "seance", "rapport", "presence",
-    # ajoutées par l'application Administrateur
+
+    # Application Enseignant
+    "presence_detail", "presence_journal",
+
+    # Application Administrateur
     "salle_type", "etudiant_compte", "etudiant_archive", "enseignant_archive",
-    "administrateur", "agent", "point_controle", "badge", "journal_acces", "historique_correction", "historique_action",
-    # ajoutées par le serveur local
+    "administrateur", "agent", "point_controle", "badge", "journal_acces",
+    "historique_correction", "historique_action",
+
+    # Serveur local
     "seance_jour", "pointage", "notification", "pv_absence",
 }
 
@@ -158,7 +164,7 @@ def test_ordre_des_heures_correct_une_fois_normalisees(jeu):
 
 
 # ---------- présences ------------------------------------------------------
-@pytest.mark.parametrize("statut", ["Présent", "Absent", "retard", ""])
+@pytest.mark.parametrize("statut", ["Présent", "Absent", "Retard", "en retard", ""])
 def test_statut_presence_invalide(jeu, statut):
     jeu.execute("INSERT INTO etudiant VALUES (12,'MAT12','N','P',2,1)")
     with pytest.raises(sqlite3.IntegrityError):

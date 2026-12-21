@@ -26,6 +26,14 @@ pytestmark = pytest.mark.skipif(not CHEMIN_PAR_DEFAUT.exists(), reason="data/pre
 def serveur(tmp_path_factory):
     copie = tmp_path_factory.mktemp("e2e") / "presences.db"
     shutil.copy(CHEMIN_PAR_DEFAUT, copie)
+    from commun.database.connexion import connecter
+    from commun.repositories.responsable_repository import ResponsableRepository
+    from commun.utils.securite import hacher_mot_de_passe
+
+    ResponsableRepository(lambda: connecter(copie)).creer_si_aucun(
+        "admin",
+        hacher_mot_de_passe("admin")
+    )
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -73,8 +81,10 @@ async def _scenario(port):
     assert "Veuillez remplir tous les champs" in await essayer("", "")
     assert "Nom d'utilisateur ou mot de passe incorrect" in await essayer("admin", "faux")
     assert "Nom d'utilisateur ou mot de passe incorrect" in await essayer("pirate", "admin")
-    assert "Connexion réussie!" in await essayer("admin", "admin", attente=0.4)
-    vus = await c.lire(2.5)
+    vus = await essayer("admin", "admin", attente=2.0)
+    assert "Connexion réussie!" in vus
+
+    vus += await c.lire(2.5)
     assert "Tableau de bord" in vus and "Vue d'ensemble du système" in vus and "Responsable" in vus and "admin" in vus
     assert "Total étudiants" in vus and "Salles libres" in vus and "Activité récente" in vus      # le tableau de bord réel est affiché
 

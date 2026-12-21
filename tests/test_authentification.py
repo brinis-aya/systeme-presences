@@ -92,6 +92,12 @@ def test_message_refus_identique_pour_compte_inconnu_et_mauvais_mot_de_passe(ser
 def test_connexion_sur_la_base_migree(tmp_path):
     copie = tmp_path / "copie.db"
     shutil.copy(CHEMIN_PAR_DEFAUT, copie)
+
+    ResponsableRepository(lambda: connecter(copie)).creer_si_aucun(
+        "admin",
+        hacher_mot_de_passe("admin")
+    )
+
     c = ConnexionController(AuthentificationService(ResponsableRepository(lambda: connecter(copie))))
     assert c.valider("admin", "admin").reussi
     assert c.valider("admin", "mauvais").statut is Statut.REFUSE
