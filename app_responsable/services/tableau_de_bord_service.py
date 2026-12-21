@@ -1,12 +1,11 @@
 """Calculs du tableau de bord Responsable (règles reprises de DashboardService.java).
 
 Règles conservées :
- - cours en cours : séance du jour actuel avec heure_debut <= heure actuelle < heure_fin ;
+ - cours en cours : séance de la date du jour avec heure_debut <= heure actuelle < heure_fin ;
  - salle libre : salle sans cours en cours à cet instant ;
  - taux de présence : présents / (présents + absents), arrondi, calculé sur toutes les présences ;
- - activité récente : les 10 dernières présences saisies.
-Corrections : le taux se calcule sur les tables rapport/presence (le modèle Java ne correspondait plus à ce qu'écrit
-l'application Enseignant) ; la classe d'une séance se déduit de sa liste.
+ - activité récente : les 10 dernières présences enregistrées.
+Corrections : le taux se calcule sur la table presence ; la classe d'une séance se déduit de son premier groupe.
 """
 from __future__ import annotations
 
@@ -37,7 +36,7 @@ class TableauDeBordService:
 
     def charger(self) -> DonneesTableauDeBord:
         instant = maintenant()
-        jour, heure = jour_de(instant), instant.strftime("%H:%M")
+        jour, heure, date = jour_de(instant), instant.strftime("%H:%M"), instant.strftime("%Y-%m-%d")
         presents, absents = self._repo.compter_presences()
         stats = Statistiques(
             etudiants=self._repo.compter("etudiant"), enseignants=self._repo.compter("enseignant"),
@@ -46,9 +45,9 @@ class TableauDeBordService:
         cours = tuple(CoursEnCours(
             matiere=r["matiere"], type=r["type"] or "Cours", salle=r["salle"], debut=r["heure_debut"], fin=r["heure_fin"],
             enseignant=f"{r['prenom_ens']} {r['nom_ens']}".strip(), classe=f"{r['niveau']} {r['specialite']}".strip(),
-        ) for r in self._repo.cours_en_cours(jour, heure))
+        ) for r in self._repo.cours_en_cours(date, heure))
 
-        toutes, occupees = self._repo.toutes_les_salles(), self._repo.salles_occupees(jour, heure)
+        toutes, occupees = self._repo.toutes_les_salles(), self._repo.salles_occupees(date, heure)
         salles = EtatSalles(libres=tuple(s for s in toutes if s not in occupees), total=len(toutes))
 
         activites = tuple(Activite(

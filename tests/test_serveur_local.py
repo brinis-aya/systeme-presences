@@ -5,12 +5,11 @@ from datetime import datetime
 
 import pytest
 
-from app_responsable.services.tableau_de_bord_service import jour_de
 from commun.repositories.serveur_local_repository import ServeurLocalRepository
 from serveur_local.services.serveur_local_service import REFUS_POINT, ServeurLocal
-from tests.outils_admin import fabrique
+from tests.outils_admin import creer_compte, fabrique
 
-LUNDI = "2027-01-04"          # la séance 1 du jeu : Lundi 08:00-09:30, enseignant 1, salle 1, groupe 1 (étudiants 10 et 11)
+LUNDI = "2027-01-04"          # la séance 1 du jeu : 08:00-09:30, enseignant 1, salle 1, groupe 1 (étudiants 10 et 11)
 
 
 def a(heure: str, date: str = LUNDI) -> datetime:
@@ -19,26 +18,31 @@ def a(heure: str, date: str = LUNDI) -> datetime:
 
 @pytest.fixture
 def srv(jeu):
-    assert jour_de(a("08:00")) == "Lundi"
     jeu.executescript("""
-        INSERT INTO point_controle(id, identifiant, salle_id, actif, cle_hash) VALUES (1, 'PC-M1', 1, 1, 'x'), (2, 'PC-OFF', 1, 0, 'x');
-        INSERT INTO agent(id, nom, prenom) VALUES (1, 'Agent', 'Ali');
-        INSERT INTO badge(uid, enseignant_id, associe_le) VALUES ('E1E1', 1, '2027-01-01');
-        INSERT INTO badge(uid, etudiant_id, associe_le) VALUES ('A1A1', 10, '2027-01-01'), ('A2A2', 11, '2027-01-01');
-        INSERT INTO badge(uid, agent_id, associe_le) VALUES ('AAAA', 1, '2027-01-01');
-        INSERT INTO badge(uid, etudiant_id, actif, associe_le, desactive_le, motif_desactivation)
-            VALUES ('DEAD', 10, 0, '2026-12-01', '2026-12-20', 'perdu');
+        DELETE FROM presence;
+        INSERT INTO pointcontrole VALUES (1,'PC-M1',NULL,'ACTIF','x',1),(2,'PC-OFF',NULL,'DESACTIVE','x',1);
+        INSERT INTO personne(idpersonne,nom,prenom) VALUES (50,'Agent','Ali');
+        INSERT INTO agentservice VALUES (50);
+        INSERT INTO badge(uid,dateattribution,statut,idpersonne) VALUES ('E1E1','2027-01-01','ACTIF',1),('A1A1','2027-01-01','ACTIF',10),
+            ('A2A2','2027-01-01','ACTIF',11),('AAAA','2027-01-01','ACTIF',50),('DEAD','2026-12-01','DESACTIVE',10);
     """)
+    creer_compte(jeu, "responsable", "resp1", id_=80)
+    creer_compte(jeu, "responsable", "resp2", id_=81)
+    creer_compte(jeu, "responsable", "parti", id_=82, statut="SUPPRIME")
     jeu.commit()
     return ServeurLocal(ServeurLocalRepository(fabrique(jeu)))
 
 
 def journal(bd):
-    return [tuple(r) for r in bd.execute("SELECT uid, sens, decision, motif FROM journal_acces ORDER BY id")]
+    return [tuple(r) for r in bd.execute("SELECT uid, decision, motif FROM tentativeacces ORDER BY idacces")]
 
 
-def pointages(bd):
-    return {r[0]: tuple(r)[1:] for r in bd.execute("SELECT etudiant_id, entree, sortie, statut FROM pointage ORDER BY etudiant_id")}
+def presences(bd):
+    return {r[0]: tuple(r)[1:] for r in bd.execute("SELECT idetudiant, heureentree, heuresortie, statut FROM presence ORDER BY idetudiant")}
+
+
+def compter(bd, table):
+    return bd.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
 
 def test_cartes_invalides_desactivees_et_point_refuse(srv, jeu):
@@ -49,14 +53,13 @@ def test_cartes_invalides_desactivees_et_point_refuse(srv, jeu):
     assert d.porte_ouverte and d.led == "orange"                    # EO-01 : la porte s'ouvre toujours de l'intérieur
     assert srv.badger(2, "E1E1", "entree", a("08:00")).motif == REFUS_POINT
     assert srv.badger(99, "E1E1", "entree", a("08:00")).motif == REFUS_POINT
-    assert journal(jeu) == [("FFFF", "entree", "refuse", "Carte invalide"), ("DEAD", "entree", "refuse", "Carte désactivée"),
-                            ("DEAD", "sortie", "refuse", "Carte désactivée")]          # le point refusé n'écrit rien (ES-06)
+    assert journal(jeu) == [("FFFF", "REFUSE", "CARTE_INVALIDE"), ("DEAD", "REFUSE", "CARTE_DESACTIVEE")]   # ni la sortie, ni le point refusé (ES-06)
 
 
 def test_agent_entre_a_tout_moment(srv, jeu):
     d = srv.badger(1, "AAAA", "entree", a("03:00", "2027-01-08"))   # vendredi, en pleine nuit
     assert d.porte_ouverte and d.personne == "Ali Agent"
-    assert journal(jeu) == [("AAAA", "entree", "autorise", "Agent de service")]
+    assert journal(jeu) == [("AAAA", "AUTORISE", None)]
 
 
 def test_enseignant_fenetre_d_acces(srv, jeu):
@@ -65,7 +68,7 @@ def test_enseignant_fenetre_d_acces(srv, jeu):
     assert srv.badger(1, "E1E1", "entree", a("08:00", "2027-01-05")).motif == "Cours non programmé"   # mardi
     assert srv.badger(1, "E1E1", "entree", a("07:45")).porte_ouverte
     srv.badger(1, "E1E1", "entree", a("07:50"))
-    assert jeu.execute("SELECT enseignant_arrive_le FROM seance_jour").fetchone()[0] == f"{LUNDI} 07:45:00"   # premier badgeage retenu
+    assert jeu.execute("SELECT heurearriveeenseignant, etat FROM seance").fetchone()[:] == ("07:45:00", "OUVERTE")   # premier badgeage retenu
 
 
 def test_etudiant_statuts_et_doublon(srv, jeu):
@@ -73,11 +76,11 @@ def test_etudiant_statuts_et_doublon(srv, jeu):
     assert srv.badger(1, "A1A1", "entree", a("10:00")).motif == "Cours non programmé"
     srv.badger(1, "E1E1", "entree", a("07:59"))
     d = srv.badger(1, "A1A1", "entree", a("08:15"))
-    assert (d.message, d.motif, d.statut) == ("Accès autorisé", "Présent", "present")
-    assert srv.badger(1, "A2A2", "entree", a("08:16")).statut == "en_retard"
+    assert (d.message, d.motif, d.statut) == ("Accès autorisé", "Présent", "PRESENT")
+    assert srv.badger(1, "A2A2", "entree", a("08:16")).statut == "EN_RETARD"
     d = srv.badger(1, "A1A1", "entree", a("08:40"))                   # EF-13 : second badgeage sans doublon
     assert d.porte_ouverte and d.motif == "Présence déjà enregistrée"
-    assert pointages(jeu) == {10: (f"{LUNDI} 08:15:00", None, "present"), 11: (f"{LUNDI} 08:16:00", None, "en_retard")}
+    assert presences(jeu) == {10: (f"{LUNDI} 08:15:00", None, "PRESENT"), 11: (f"{LUNDI} 08:16:00", None, "EN_RETARD")}
 
 
 def test_sorties(srv, jeu):
@@ -88,23 +91,25 @@ def test_sorties(srv, jeu):
     d = srv.badger(1, "A1A1", "sortie", a("09:30"))
     assert (d.message, d.motif) == ("Sortie enregistrée", "Durée de présence : 1 h 25 min")
     assert srv.badger(1, "A1A1", "sortie", a("09:31")).motif == "Sortie déjà enregistrée"
-    assert pointages(jeu)[10] == (f"{LUNDI} 08:05:00", f"{LUNDI} 09:30:00", "present")
-    assert srv.badger(1, "E1E1", "sortie", a("09:35")).message == "Sortie enregistrée"
+    assert presences(jeu)[10] == (f"{LUNDI} 08:05:00", f"{LUNDI} 09:30:00", "PRESENT")
+    assert jeu.execute("SELECT dureeeffective FROM presence WHERE idetudiant = 10").fetchone()[0] == "01:25:00"
+    assert srv.badger(1, "E1E1", "sortie", a("09:35")).porte_ouverte
 
 
 def test_fin_de_seance_absents_et_sortie_non_badgee(srv, jeu):
     srv.badger(1, "E1E1", "entree", a("08:00"))
     srv.badger(1, "A1A1", "entree", a("08:05"))
     srv.traiter_echeances(a("09:29"))
-    assert 11 not in pointages(jeu)
+    assert 11 not in presences(jeu)
     srv.traiter_echeances(a("09:30"))
-    assert pointages(jeu)[11] == (None, None, "absent")              # EF-12
-    assert pointages(jeu)[10][2] == "present"
+    assert presences(jeu)[11] == (None, None, "ABSENT")              # EF-12
+    assert presences(jeu)[10][2] == "PRESENT"
     srv.traiter_echeances(a("09:40"))
-    assert pointages(jeu)[10][2] == "sortie_non_badgee"             # EF-15
-    avant = jeu.execute("SELECT COUNT(*) FROM pointage").fetchone()[0], jeu.execute("SELECT COUNT(*) FROM notification").fetchone()[0]
+    assert presences(jeu)[10][2] == "SORTIE_NON_BADGEE"             # EF-15
+    avant = compter(jeu, "presence"), compter(jeu, "notification")
     srv.traiter_echeances(a("09:45"))                                 # idempotent
-    assert (jeu.execute("SELECT COUNT(*) FROM pointage").fetchone()[0], jeu.execute("SELECT COUNT(*) FROM notification").fetchone()[0]) == avant
+    assert (compter(jeu, "presence"), compter(jeu, "notification")) == avant
+    assert jeu.execute("SELECT etat FROM seance").fetchone()[0] == "TERMINEE"
 
 
 def test_enseignant_absent_notifie_une_fois(srv, jeu):
@@ -112,30 +117,73 @@ def test_enseignant_absent_notifie_une_fois(srv, jeu):
     assert jeu.execute("SELECT COUNT(*) FROM notification").fetchone()[0] == 0
     srv.traiter_echeances(a("08:30"))
     srv.traiter_echeances(a("08:45"))
-    notes = jeu.execute("SELECT type, message FROM notification").fetchall()
-    assert len(notes) == 1 and notes[0][0] == "enseignant_absent" and "B A n'a pas badgé" in notes[0][1]
-    assert jeu.execute("SELECT etat FROM seance_jour").fetchone()[0] == "enseignant_absent"
+    notes = jeu.execute("SELECT type, contenu, idresponsable FROM notification").fetchall()
+    assert [n[2] for n in notes] == [80, 81] and notes[0][0] == "ENSEIGNANT_ABSENT" and "B A n'a pas badgé" in notes[0][1]
+    assert jeu.execute("SELECT etat FROM seance").fetchone()[0] == "ENSEIGNANT_ABSENT"
+    assert len(srv.notifications()) == 1                             # une ligne par événement dans le simulateur
     srv.traiter_echeances(a("10:00"))
-    assert pointages(jeu) == {}                                       # séance non tenue : pas d'absences
+    assert presences(jeu) == {}                                       # séance non tenue : pas d'absences
 
 
 def test_pv_salle_vide_et_immuable(srv, jeu):
     srv.badger(1, "E1E1", "entree", a("08:00"))
     srv.traiter_echeances(a("08:14"))
-    assert jeu.execute("SELECT COUNT(*) FROM pv_absence").fetchone()[0] == 0
+    assert jeu.execute("SELECT COUNT(*) FROM procesverbal").fetchone()[0] == 0
     srv.badger(1, "A1A1", "entree", a("08:20"))                       # arrivé après les 15 min : le PV est quand même dû
-    pv = jeu.execute("SELECT seance, enseignant, groupe, salle, effectif FROM pv_absence").fetchall()
-    assert [tuple(r) for r in pv] == [("Algo COUR, Lundi 08:00-09:30", "B A", "M1_ISI", "M1", 2)]
-    assert jeu.execute("SELECT type FROM notification").fetchone()[0] == "pv_absence_collective"
+    srv.traiter_echeances(a("08:21"))
+    pv = jeu.execute("SELECT description, idresponsable FROM procesverbal").fetchall()
+    assert [tuple(r) for r in pv] == [("Algo COURS du 2027-01-04 08:00-09:30 (M1_ISI, salle M1). Enseignant : B A, arrivé à 08:00. "
+                                       "2 étudiant(s) attendu(s), aucun présent.", 80)]
+    assert [r[0] for r in jeu.execute("SELECT type FROM notification")] == ["ABSENCE_COLLECTIVE"] * 2           # un par responsable, une seule fois
     with pytest.raises(sqlite3.IntegrityError, match="ne peut pas être"):
-        jeu.execute("DELETE FROM pv_absence")
+        jeu.execute("DELETE FROM procesverbal")
 
 
 def test_pas_de_pv_si_un_etudiant_est_entre(srv, jeu):
     srv.badger(1, "E1E1", "entree", a("08:00"))
     srv.badger(1, "A2A2", "entree", a("08:10"))
     srv.traiter_echeances(a("09:00"))
-    assert jeu.execute("SELECT COUNT(*) FROM pv_absence").fetchone()[0] == 0
+    assert jeu.execute("SELECT COUNT(*) FROM procesverbal").fetchone()[0] == 0
+
+
+def test_enseignant_en_retard_apres_le_signalement(srv, jeu):
+    srv.traiter_echeances(a("08:30"))
+    assert srv.badger(1, "E1E1", "entree", a("08:40")).porte_ouverte
+    assert jeu.execute("SELECT etat FROM seance").fetchone()[0] == "OUVERTE"
+    assert srv.badger(1, "A1A1", "entree", a("08:41")).statut == "EN_RETARD"
+
+
+def test_sans_responsable_le_badgeage_continue(srv, jeu):
+    jeu.execute("UPDATE utilisateur SET statut = 'SUPPRIME' WHERE idpersonne IN (80, 81)")
+    jeu.commit()
+    srv.badger(1, "E1E1", "entree", a("08:00"))
+    assert srv.badger(1, "A1A1", "entree", a("08:20")).porte_ouverte      # un PV est dû, mais personne à qui l'attribuer
+    assert compter(jeu, "procesverbal") == compter(jeu, "notification") == 0
+
+
+def test_etudiant_de_deux_groupes_compte_une_fois(srv, jeu):
+    jeu.executescript("INSERT INTO liste VALUES (2,'M1_B',2,1); INSERT INTO appartenance VALUES (10,2); INSERT INTO seanceliste VALUES (1,2);")
+    srv.badger(1, "E1E1", "entree", a("08:00"))
+    assert len(srv.seance_de_la_salle(1, a("08:00"))["etudiants"]) == 2
+    srv.traiter_echeances(a("09:30"))
+    assert {k: v[2] for k, v in presences(jeu).items()} == {10: "ABSENT", 11: "ABSENT"}
+    assert "2 étudiant(s)" in jeu.execute("SELECT description FROM procesverbal").fetchone()[0]
+
+
+def test_seuils_du_responsable(srv, jeu):
+    jeu.execute("INSERT INTO seuil(retard,absenceenseignant,sallesansetudiant,sortienonbadgee,delaientreeenseignant,idresponsable) VALUES (5,20,15,10,30,81)")
+    jeu.commit()
+    assert srv.badger(1, "E1E1", "entree", a("07:30")).porte_ouverte
+    assert srv.badger(1, "A1A1", "entree", a("08:06")).statut == "EN_RETARD"
+
+
+def test_presence_corrigee_garde_son_statut(srv, jeu):
+    srv.badger(1, "E1E1", "entree", a("08:00"))
+    srv.badger(1, "A1A1", "entree", a("08:05"))
+    jeu.executescript("""INSERT INTO correction(dateheure,ancienstatut,nouveaustatut,motif,idpresence,idenseignant)
+                         SELECT 'x','EN_RETARD','PRESENT','m',idpresence,1 FROM presence;""")
+    srv.traiter_echeances(a("09:40"))
+    assert presences(jeu)[10][2] == "PRESENT"
 
 
 def test_simulateur_ecran(srv, jeu):
@@ -158,7 +206,7 @@ def test_simulateur_ecran(srv, jeu):
     assert (sim.ecran_l1.value, sim.ecran_l2.value, sim.porte.value) == ("Accès refusé", "Carte désactivée", "Porte fermée")
     sim.avancer(60)                                                   # 09:20 puis fin de séance
     sim.avancer(15)
-    assert pointages(jeu)[11][2] == "absent"
+    assert presences(jeu)[11][2] == "ABSENT"
     sim.heure.value = "8h"
     sim.horloge_changee()
     assert sim.bandeau.visible

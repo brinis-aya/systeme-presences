@@ -5,8 +5,9 @@ import flet as ft
 
 from app_admin.contexte import ContexteAdmin
 from app_admin.services.referentiel_service import ReferentielService
-from app_admin.services.salle_service import TYPES_SALLE, SalleService
+from app_admin.services.salle_service import SalleService
 from app_admin.views.ecran_liste import Action, Champ, Colonne, ConfigImport, ConfigListe, EcranListe, MessageDialogue
+from commun.models.libelles import TYPES_SALLE
 
 
 def _referentiel(page: ft.Page, ctx: ContexteAdmin, table: str, nom: str, avec_import: bool, service=None) -> EcranListe:
@@ -42,9 +43,9 @@ def liste_salles(page, ctx, service: SalleService | None = None) -> EcranListe:
 
     return EcranListe(page, ctx, ConfigListe(
         nom="Salles",
-        colonnes=(Colonne("nom", "Nom"), Colonne("type", "Type"), Colonne("points", "Points de contrôle"), Colonne("seances", "Séances")),
+        colonnes=(Colonne("nom", "Nom"), Colonne("type_libelle", "Type"), Colonne("points", "Points de contrôle"), Colonne("seances", "Séances")),
         charger=lambda f: s.lister_salles(f["texte"]),
-        champs=(Champ("nom", "Nom"), Champ("type", "Type", "liste", lambda l: [(t, t) for t in TYPES_SALLE]),
+        champs=(Champ("nom", "Nom"), Champ("type", "Type", "liste", lambda l: list(TYPES_SALLE.items())),
                 Champ("points_ids", "Points de contrôle", "cases", lambda l: s.points_disponibles(l["id"] if l else None),
                       aide="Seuls les points libres (ou déjà dans cette salle) sont proposés.")),
         creer=lambda v: s.enregistrer_salle(a, None, v["nom"], v["type"], v["points_ids"]),
@@ -73,9 +74,9 @@ def liste_points(page, ctx, service: SalleService | None = None) -> EcranListe:
 
     return EcranListe(page, ctx, ConfigListe(
         nom="Points de contrôle",
-        colonnes=(Colonne("identifiant", "Identifiant"), Colonne("description", "Description"), Colonne("salle", "Salle"), Colonne("etat", "État")),
+        colonnes=(Colonne("identifiant", "Identifiant"), Colonne("description", "Localisation"), Colonne("salle", "Salle"), Colonne("etat", "État")),
         charger=lambda f: s.lister_points(f["texte"]),
-        champs=(Champ("identifiant", "Identifiant", aide="ex. PC-A101-1"), Champ("description", "Description", facultatif=True)),
+        champs=(Champ("identifiant", "Identifiant", aide="ex. PC-A101-1"), Champ("description", "Localisation", facultatif=True)),
         creer=creer,
         modifier=lambda l, v: s.modifier_point(a, l["id"], v["identifiant"], v["description"]),
         supprimer=lambda l: s.supprimer_point(a, l["id"], l["identifiant"]),

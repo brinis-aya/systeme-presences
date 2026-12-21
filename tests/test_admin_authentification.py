@@ -33,7 +33,7 @@ def test_connexion_reussie_et_tracee(auth):
     s, _, bd = auth
     compte = s.authentifier("admin", "S3cret!admin")
     assert compte.username == "admin" and type(compte).__name__ == "CompteAdministrateur"
-    assert actions(bd) == [("connexion", "session", "")]
+    assert actions(bd) == [("connexion : session", "")]
 
 
 def test_compte_inconnu_ou_mauvais_mot_de_passe(auth):
@@ -58,7 +58,7 @@ def test_cinq_echecs_bloquent_quinze_minutes(auth):
     assert e.value.minutes_restantes == 1
     h.avancer(seconds=31)
     assert s.authentifier("admin", "S3cret!admin") is not None
-    assert [a[0] for a in actions(bd)] == ["blocage", "connexion"]
+    assert [a[0] for a in actions(bd)] == ["blocage : compte", "connexion : session"]
 
 
 def test_succes_remet_le_compteur_a_zero(auth):
@@ -68,7 +68,7 @@ def test_succes_remet_le_compteur_a_zero(auth):
     assert s.authentifier("admin", "S3cret!admin")
     for _ in range(4):
         assert s.authentifier("admin", "faux") is None     # 4 nouveaux échecs : pas encore bloqué
-    assert tuple(bd.execute("SELECT echecs_connexion, bloque_jusqu_a FROM administrateur").fetchone()) == (4, None)
+    assert tuple(bd.execute("SELECT tentativesechouees, dateblocage FROM utilisateur").fetchone()) == (4, None)
 
 
 def test_apres_blocage_cinq_nouveaux_echecs_necessaires(auth):
@@ -83,11 +83,20 @@ def test_apres_blocage_cinq_nouveaux_echecs_necessaires(auth):
 
 def test_creer_compte_hache_le_mot_de_passe(bd):
     s = AuthentificationAdminService(AdministrateurRepository(fabrique(bd)))
-    s.creer_compte("  chef  ", "motdepasse1")
-    stocke = bd.execute("SELECT username, mot_de_passe FROM administrateur").fetchone()
+    s.creer_compte("  chef  ", "motdepasse1", "Chef", "Dep", "Chef@x.dz")
+    stocke = bd.execute("SELECT login, motdepassehash FROM utilisateur JOIN administrateur USING(idpersonne)").fetchone()
     assert stocke[0] == "chef" and stocke[1].startswith("pbkdf2_sha256$") and verifier_mot_de_passe("motdepasse1", stocke[1])
     with pytest.raises(ValueError):
-        s.creer_compte(" ", "x")
+        s.creer_compte(" ", "x", "N", "P", "e@x.dz")
+    with pytest.raises(ValueError, match="déjà utilisé"):
+        s.creer_compte("autre", "motdepasse1", "N", "P", "chef@x.dz")
+
+
+def test_compte_supprime_refuse(auth):
+    s, _, bd = auth
+    bd.execute("UPDATE utilisateur SET statut = 'SUPPRIME'")
+    bd.commit()
+    assert s.authentifier("admin", "S3cret!admin") is None
 
 
 def test_controleur(auth):

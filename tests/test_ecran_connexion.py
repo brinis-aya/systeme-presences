@@ -14,6 +14,7 @@ from commun.repositories.responsable_repository import ResponsableRepository
 from commun.utils.composants import afficher_bandeau, bandeau_message, champ_texte, confirmer, masquer_bandeau
 from commun.utils.securite import hacher_mot_de_passe
 from commun.utils.theme import appliquer_theme, creer_theme, mode_ecran
+from tests.outils_admin import creer_compte
 from tests.outils_ui import FaussePage, texte_bandeau
 
 
@@ -21,9 +22,7 @@ from tests.outils_ui import FaussePage, texte_bandeau
 def controller(bd, monkeypatch):
     monkeypatch.setattr(connexion_view, "DELAI_AVANT_OUVERTURE_S", 0)
     monkeypatch.setenv("PRESENCES_DB", bd.execute("PRAGMA database_list").fetchone()[2])   # le tableau de bord lit cette base de test
-    bd.execute("INSERT INTO responsable(id,username,mot_de_passe,nom,prenom) VALUES (1,'admin',?,'Dupont','Marie')",
-               (hacher_mot_de_passe("secret", iterations=1000),))
-    bd.commit()
+    creer_compte(bd, "responsable", "admin", hacher_mot_de_passe("secret", iterations=1000), "Dupont", "Marie", id_=1)
     chemin = bd.execute("PRAGMA database_list").fetchone()[2]
     return ConnexionController(AuthentificationService(ResponsableRepository(lambda: connecter(chemin))))
 

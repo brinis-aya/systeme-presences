@@ -16,7 +16,8 @@ import pytest
 
 pytest.importorskip("websockets")
 pytest.importorskip("msgpack")
-from commun.database.connexion import CHEMIN_PAR_DEFAUT, RACINE  # noqa: E402
+from commun.database.connexion import CHEMIN_PAR_DEFAUT, RACINE, connecter  # noqa: E402
+from commun.database.mise_a_jour import mettre_a_jour  # noqa: E402
 from tests.client_web import ouvrir  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not CHEMIN_PAR_DEFAUT.exists(), reason="data/presences.db absente")
@@ -26,6 +27,13 @@ pytestmark = pytest.mark.skipif(not CHEMIN_PAR_DEFAUT.exists(), reason="data/pre
 def serveur(tmp_path_factory):
     copie = tmp_path_factory.mktemp("e2e") / "presences.db"
     shutil.copy(CHEMIN_PAR_DEFAUT, copie)
+    mettre_a_jour(copie)
+    cx = connecter(copie)                          # la conversion a pu renommer le responsable (même identifiant que l'administrateur)
+    cx.execute("UPDATE utilisateur SET login = 'autre' WHERE login = 'admin' AND idpersonne NOT IN (SELECT idpersonne FROM responsabledepartement)")
+    cx.execute("UPDATE utilisateur SET login = 'admin' WHERE idpersonne = (SELECT MIN(idpersonne) FROM responsabledepartement)")
+    cx.execute("UPDATE personne SET nom = 'admin' WHERE idpersonne = (SELECT MIN(idpersonne) FROM responsabledepartement)")
+    cx.commit()
+    cx.close()
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -73,8 +81,8 @@ async def _scenario(port):
     assert "Veuillez remplir tous les champs" in await essayer("", "")
     assert "Nom d'utilisateur ou mot de passe incorrect" in await essayer("admin", "faux")
     assert "Nom d'utilisateur ou mot de passe incorrect" in await essayer("pirate", "admin")
-    assert "Connexion réussie!" in await essayer("admin", "admin", attente=0.4)
-    vus = await c.lire(2.5)
+    vus = await essayer("admin", "admin", attente=3.5)          # le message puis l'écran suivant, quelle que soit la vitesse du poste
+    assert "Connexion réussie!" in vus
     assert "Tableau de bord" in vus and "Vue d'ensemble du système" in vus and "Responsable" in vus and "admin" in vus
     assert "Total étudiants" in vus and "Salles libres" in vus and "Activité récente" in vus      # le tableau de bord réel est affiché
 

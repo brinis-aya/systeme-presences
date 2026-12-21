@@ -42,29 +42,34 @@ class UtilisateurService:
         mdp = mot_de_passe_provisoire()
         return mdp, self._hacher(mdp)
 
+    def _verifier_compte(self, v: dict, id_: int | None) -> None:
+        """Identifiant et e-mail uniques tous rôles confondus (utilisateur.login, personne.email), e-mail obligatoire (conflit 14)."""
+        v["email"] = v["email"].lower()
+        if not EMAIL.match(v["email"]):
+            raise ErreurMetier("Adresse e-mail invalide (ex. nom@univ-mosta.dz).")
+        doublon = self._repo.existant(v["login"], v["email"], id_)
+        if doublon:
+            champ = f"L'identifiant « {v['login']} »" if doublon["meme_login"] else f"L'adresse e-mail {v['email']}"
+            raise ErreurMetier(f"{champ} est déjà utilisé(e) par un autre compte"
+                               + (" supprimé, dont l'historique est conservé" if doublon["statut"] == "SUPPRIME" else "") + " : choisissez-en un(e) autre.")
+
     # ---------- étudiants ------------------------------------------------------------------------------
     def lister_etudiants(self, texte="", niveau_id="", specialite_id="", groupe_id="") -> list[dict]:
-        return [dict(r) | {"groupes": r["groupes"] or "—", "badge": r["badge"] or "—", "compte": "Oui" if r["a_compte"] else "Non"}
+        return [dict(r) | {"niveau": r["niveau"] or "—", "specialite": r["specialite"] or "—", "groupes": r["groupes"] or "—",
+                           "email": r["email"] or "", "badge": r["badge"] or "—", "compte": "Oui" if r["a_mot_de_passe"] else "Sans mot de passe"}
                 for r in self._repo.lister_etudiants(texte.strip(), niveau_id, specialite_id, groupe_id)]
 
     def enregistrer_etudiant(self, acteur: CompteAdministrateur, id_: int | None, valeurs: dict) -> str:
+        """Le niveau et la spécialité de l'étudiant sont ceux de son groupe, donc le groupe est obligatoire (RG-12)."""
         v = nettoyer(valeurs)
-        obligatoire(v, ("matricule", "Matricule"), ("nom", "Nom"), ("prenom", "Prénom"), ("niveau_id", "Niveau"), ("specialite_id", "Spécialité"))
+        obligatoire(v, ("matricule", "Matricule"), ("nom", "Nom"), ("prenom", "Prénom"), ("email", "E-mail"), ("groupe_id", "Groupe"))
         if not re.fullmatch(r"[0-9A-Za-z]{1,20}", v["matricule"]):
             raise ErreurMetier("Matricule invalide : chiffres et lettres uniquement (20 au plus), zéros de tête conservés.")
-        existant = self._repo.etudiant_par_matricule(v["matricule"], id_)
-        if existant:
-            raise ErreurMetier(f"Le matricule {v['matricule']} est déjà utilisé"
-                               + (" par un étudiant supprimé (historique conservé)." if existant["archive"] else "."))
-        v["niveau_id"], v["specialite_id"] = int(v["niveau_id"]), int(v["specialite_id"])
-        groupe_id = int(v["groupe_id"]) if v.get("groupe_id") else None
-        if groupe_id:
-            groupe = next((g for g in self._repo.groupes() if g["id"] == groupe_id), None)
-            if groupe is None:
-                raise ErreurMetier("Le groupe choisi n'existe plus : rouvrez le formulaire.")
-            if (groupe["niveau_id"], groupe["specialite_id"]) != (v["niveau_id"], v["specialite_id"]):
-                raise ErreurMetier(f"Le groupe {groupe['nom']} appartient à {groupe['niveau']} / {groupe['specialite']} : "
-                                   "choisissez ce niveau et cette spécialité, ou un autre groupe (RG-12).")
+        self._verifier_compte(v | {"login": v["matricule"]}, id_)
+        v["email"] = v["email"].lower()
+        groupe_id = int(v["groupe_id"])
+        if groupe_id not in {g["id"] for g in self._repo.groupes()}:
+            raise ErreurMetier("Le groupe choisi n'existe plus : rouvrez le formulaire.")
         mdp, hache = self._provisoire() if id_ is None else (None, None)
         self._repo.enregistrer_etudiant(acteur, id_, v, groupe_id, hache)
         nom = f"{v['prenom']} {v['nom']}"
@@ -72,68 +77,40 @@ class UtilisateurService:
             return f"Étudiant {nom} créé.\n\nEspace étudiant — identifiant : {v['matricule']}\nMot de passe provisoire : {mdp}"
         return f"Étudiant {nom} enregistré."
 
-    def supprimer_etudiant(self, acteur: CompteAdministrateur, id_: int, libelle: str) -> str:
-        archive = self._repo.supprimer_etudiant(acteur, id_)
-        return (f"Étudiant {libelle} supprimé. Ses présences passées sont conservées ; son badge est désactivé." if archive
-                else f"Étudiant {libelle} supprimé.")
-
-    def nouveau_mot_de_passe_etudiant(self, acteur: CompteAdministrateur, id_: int, matricule: str) -> str:
-        mdp, hache = self._provisoire()
-        self._repo.changer_mot_de_passe_etudiant(acteur, id_, hache)
-        return f"Nouveau mot de passe provisoire de l'étudiant {matricule} : {mdp}"
-
-    # ---------- enseignants ------------------------------------------------------------------------------
+    # ---------- enseignants et responsables ---------------------------------------------------------------
     def lister_enseignants(self, texte: str = "") -> list[dict]:
-        return [dict(r) | {"badge": r["badge"] or "—"} for r in self._repo.lister_enseignants(texte.strip())]
+        return [dict(r) | {"badge": r["badge"] or "—", "grade": r["grade"] or ""} for r in self._repo.lister_enseignants(texte.strip())]
 
-    def enregistrer_enseignant(self, acteur: CompteAdministrateur, id_: int | None, valeurs: dict) -> str:
+    def lister_responsables(self, texte: str = "") -> list[dict]:
+        return [dict(r) | {"email": r["email"] or ""} for r in self._repo.lister_responsables(texte.strip())]
+
+    def _enregistrer_personnel(self, role: str, enregistrer: Callable, acteur: CompteAdministrateur, id_: int | None, valeurs: dict) -> str:
         v = nettoyer(valeurs)
         obligatoire(v, ("nom", "Nom"), ("prenom", "Prénom"), ("email", "E-mail"), ("username", "Nom d'utilisateur"))
-        v["email"], v["username"] = v["email"].lower(), v["username"].lower()      # stockés en minuscules (schéma)
-        if not EMAIL.match(v["email"]):
-            raise ErreurMetier("Adresse e-mail invalide (ex. nom@univ-mosta.dz).")
         if not IDENTIFIANT.match(v["username"]):
             raise ErreurMetier("Nom d'utilisateur invalide : 3 à 40 caractères, lettres, chiffres, point, tiret ou soulignement.")
-        doublon = self._repo.enseignant_existant(v["email"], v["username"], id_)
-        if doublon:
-            champ = "L'adresse e-mail" if doublon["email"] == v["email"] else "Le nom d'utilisateur"
-            raise ErreurMetier(f"{champ} est déjà utilisé(e) par un autre enseignant (éventuellement supprimé) : choisissez-en un autre.")
+        v["email"] = v["email"].lower()
+        self._verifier_compte(v | {"login": v["username"]}, id_)
         mdp, hache = self._provisoire() if id_ is None else (None, None)
-        self._repo.enregistrer_enseignant(acteur, id_, v, hache)
+        enregistrer(acteur, id_, v, hache)
         if mdp:
-            return f"Enseignant {v['prenom']} {v['nom']} créé.\n\nIdentifiant : {v['username']}\nMot de passe provisoire : {mdp}"
-        return f"Enseignant {v['prenom']} {v['nom']} enregistré."
+            return f"{role} {v['prenom']} {v['nom']} créé.\n\nIdentifiant : {v['username']}\nMot de passe provisoire : {mdp}"
+        return f"{role} {v['prenom']} {v['nom']} enregistré."
 
-    def supprimer_enseignant(self, acteur: CompteAdministrateur, id_: int, libelle: str) -> str:
-        archive = self._repo.supprimer_enseignant(acteur, id_)
-        return (f"Enseignant {libelle} supprimé : il ne peut plus se connecter et son badge est désactivé. Ses séances sont conservées "
-                "dans l'emploi du temps et doivent être réattribuées par le responsable." if archive else f"Enseignant {libelle} supprimé.")
-
-    # ---------- responsables -----------------------------------------------------------------------------
-    def lister_responsables(self, texte: str = "") -> list[dict]:
-        return [dict(r) for r in self._repo.lister_responsables(texte.strip())]
+    def enregistrer_enseignant(self, acteur: CompteAdministrateur, id_: int | None, valeurs: dict) -> str:
+        username = (valeurs.get("username") or "").lower()                      # stocké en minuscules, comme les comptes migrés
+        return self._enregistrer_personnel("Enseignant", self._repo.enregistrer_enseignant, acteur, id_, valeurs | {"username": username})
 
     def enregistrer_responsable(self, acteur: CompteAdministrateur, id_: int | None, valeurs: dict) -> str:
-        v = nettoyer(valeurs)
-        obligatoire(v, ("username", "Nom d'utilisateur"))
-        if not IDENTIFIANT.match(v["username"]):
-            raise ErreurMetier("Nom d'utilisateur invalide : 3 à 40 caractères, lettres, chiffres, point, tiret ou soulignement.")
-        if v.get("email") and not EMAIL.match(v["email"]):
-            raise ErreurMetier("Adresse e-mail invalide (ex. nom@univ-mosta.dz).")
-        if self._repo.responsable_par_username(v["username"], id_):
-            raise ErreurMetier(f"Le nom d'utilisateur « {v['username']} » est déjà utilisé : choisissez-en un autre.")
-        v.setdefault("nom", ""), v.setdefault("prenom", ""), v.setdefault("email", "")
-        mdp, hache = self._provisoire() if id_ is None else (None, None)
-        self._repo.enregistrer_responsable(acteur, id_, v, hache)
-        if mdp:
-            return f"Responsable {v['username']} créé.\n\nMot de passe provisoire : {mdp}"
-        return f"Responsable {v['username']} enregistré."
+        return self._enregistrer_personnel("Responsable", self._repo.enregistrer_responsable, acteur, id_, valeurs)
 
-    def supprimer_responsable(self, acteur: CompteAdministrateur, id_: int, username: str) -> str:
-        self._repo.supprimer_responsable(acteur, id_)
-        return f"Responsable {username} supprimé."
+    # ---------- communs aux trois rôles ----------------------------------------------------------------------
+    def supprimer(self, acteur: CompteAdministrateur, objet: str, id_: int, libelle: str) -> str:
+        """Conflit 6 : rien n'est effacé, le compte est fermé et le badge désactivé."""
+        self._repo.supprimer(acteur, objet, id_)
+        return f"Compte de {libelle} supprimé : connexion impossible, badge désactivé, historique conservé."
 
-    def nouveau_mot_de_passe(self, acteur: CompteAdministrateur, table: str, id_: int, username: str) -> str:
+    def nouveau_mot_de_passe(self, acteur: CompteAdministrateur, objet: str, id_: int, username: str) -> str:
         mdp, hache = self._provisoire()
-        self._repo.changer_mot_de_passe(acteur, table, id_, hache)
+        self._repo.changer_mot_de_passe(acteur, objet, id_, hache)
         return f"Nouveau mot de passe provisoire de {username} : {mdp}"

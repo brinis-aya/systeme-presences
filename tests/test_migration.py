@@ -6,7 +6,7 @@ import pytest
 
 from commun.database.connexion import connecter
 from commun.database.init_db import creer_base
-from commun.database.migration.importer import importer
+from commun.database.migration.importer import SCHEMA_V1, importer
 from commun.database.migration.verification import chevauche, chevauche_ancienne_regle, verifier
 from commun.utils.securite import verifier_mot_de_passe
 
@@ -39,7 +39,7 @@ def cadre(tmp_path):
             modifs(classes)
         export = tmp_path / "export.json"
         export.write_text(json.dumps({"meta": {}, "classes": classes}), encoding="utf-8")
-        db = base or creer_base(tmp_path / "t.db", force=True)
+        db = base or creer_base(tmp_path / "t.db", force=True, schema=SCHEMA_V1)
         journal = importer(export, db)
         return export, db, journal
     return lancer
@@ -131,7 +131,7 @@ def test_refuse_base_non_vide_et_force_recree(cadre, tmp_path):
 
 def test_import_atomique_en_cas_d_exception(tmp_path, monkeypatch):
     from commun.database.migration import importer as mod
-    db = creer_base(tmp_path / "a.db")
+    db = creer_base(tmp_path / "a.db", schema=SCHEMA_V1)
     export = tmp_path / "e.json"
     export.write_text(json.dumps({"meta": {}, "classes": copy.deepcopy(BASE)}), encoding="utf-8")
     monkeypatch.setattr(mod.Importeur, "seances", lambda self: (_ for _ in ()).throw(RuntimeError("panne")))

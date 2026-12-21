@@ -1,37 +1,29 @@
 """Mise à jour d'une base existante vers le schéma courant, sans perte de données.
 
-Usage :  python -m commun.database.mise_a_jour [--chemin FICHIER] [--creer-admin IDENTIFIANT]
+Usage :  python -m commun.database.mise_a_jour [--chemin FICHIER] [--du AAAA-MM-JJ] [--semaines N] [--creer-admin IDENTIFIANT]
 
-Rejoue la partie « ADMINISTRATION » de schema.sql (uniquement des CREATE ... IF NOT EXISTS) dans une
-seule transaction : les tables d'origine et leurs données ne sont jamais modifiées.
-Relancer la commande ne change rien. Une copie de sauvegarde est faite avant toute modification.
+Base à l'ancien format : convertie dans un fichier neuf (voir conversion.py), vérifiée, puis mise à la place de l'ancienne.
+Base au format courant : seuls les index et déclencheurs manquants sont ajoutés. Une sauvegarde est faite dans tous les cas.
 """
 from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
-from commun.database.connexion import chemin_base, connecter
-from commun.database.init_db import SCHEMA
+from commun.database.connexion import chemin_base, connecter, est_ancien_format
+from commun.database.conversion import Conversion
+from commun.database.init_db import SCHEMA, creer_base
 
-MARQUEUR = "-- ==== ADMINISTRATION (idempotent) ===="
-
-def bloc_administration() -> str:
-    texte = SCHEMA.read_text(encoding="utf-8")
-    if MARQUEUR not in texte:
-        raise RuntimeError(f"Marqueur introuvable dans {SCHEMA.name} : {MARQUEUR}")
-    return texte.split(MARQUEUR, 1)[1]
+MARQUEUR = "-- ==== COMPLEMENTS (idempotent) ===="
 
 
-def mettre_a_jour(connexion: sqlite3.Connection) -> list[str]:
-    """Applique la mise à jour sur une connexion ouverte. Retourne les tables et vues créées."""
-    avant = {r[0] for r in connexion.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
-    connexion.executescript("BEGIN;\n" + bloc_administration() + "\nCOMMIT;")
-    apres = [r[0] for r in connexion.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY rowid")]
-    return [n for n in apres if n not in avant]
+def completer(connexion: sqlite3.Connection) -> None:
+    """Rejoue les index et déclencheurs de schema.sql (CREATE ... IF NOT EXISTS)."""
+    connexion.executescript("BEGIN;\n" + SCHEMA.read_text(encoding="utf-8").split(MARQUEUR, 1)[1] + "\nCOMMIT;")
 
 
 def sauvegarder(chemin: Path) -> Path:
@@ -45,29 +37,65 @@ def sauvegarder(chemin: Path) -> Path:
     return copie
 
 
+def convertir(chemin: Path, *, du: date | None = None, semaines: int = 1) -> list[str]:
+    """Remplace la base à l'ancien format par sa conversion. En cas d'erreur, la base d'origine reste en place."""
+    neuve = chemin.with_name(chemin.stem + ".conversion" + chemin.suffix)
+    creer_base(neuve, force=True)
+    source, cible = connecter(chemin), connecter(neuve)
+    try:
+        compte_rendu = Conversion(source, cible, du=du or date.today(), semaines=semaines).lancer()
+    finally:
+        source.close()
+        cible.close()
+    # le journal WAL disparaît quand la dernière connexion se ferme : s'il reste, une application utilise encore la base
+    if Path(f"{chemin}-wal").exists():
+        raise RuntimeError(f"La base {chemin} est utilisée par une application : fermez-la puis relancez la commande.")
+    os.replace(neuve, chemin)
+    return compte_rendu
+
+
+def mettre_a_jour(chemin: Path, *, du: date | None = None, semaines: int = 1) -> list[str]:
+    cx = connecter(chemin)
+    try:
+        ancienne = est_ancien_format(cx)
+        if not ancienne:
+            completer(cx)
+    finally:
+        cx.close()
+    return convertir(chemin, du=du, semaines=semaines) if ancienne else ["Base déjà au format courant : index et déclencheurs vérifiés."]
+
+
+def _creer_admin(chemin: Path, login: str) -> None:
+    from app_admin.services.authentification_service import AuthentificationAdminService
+    from commun.repositories.administrateur_repository import AdministrateurRepository
+    nom, prenom, email = (input(f"{t} : ").strip() for t in ("Nom", "Prénom", "E-mail"))
+    mdp = getpass.getpass("Mot de passe du nouvel administrateur : ")
+    if len(mdp) < 8 or mdp != getpass.getpass("Confirmation : "):
+        raise SystemExit("Mot de passe refusé : 8 caractères minimum et confirmation identique.")
+    try:
+        AuthentificationAdminService(AdministrateurRepository(lambda: connecter(chemin))).creer_compte(login, mdp, nom, prenom, email)
+    except ValueError as e:
+        raise SystemExit(f"Compte refusé : {e}") from None
+    print(f"Administrateur « {login} » créé.")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Met à jour la base des présences vers le schéma courant.")
     p.add_argument("--chemin", help="Base à mettre à jour (défaut : data/presences.db)")
-    p.add_argument("--creer-admin", metavar="IDENTIFIANT", help="crée ensuite un compte administrateur (mot de passe demandé)")
+    p.add_argument("--du", type=date.fromisoformat, help="premier jour des séances datées (AAAA-MM-JJ, défaut : aujourd'hui)")
+    p.add_argument("--semaines", type=int, default=1, help="nombre de semaines de séances à créer (défaut : 1)")
+    p.add_argument("--creer-admin", metavar="IDENTIFIANT", help="crée ensuite un compte administrateur (informations demandées)")
     a = p.parse_args()
     chemin = Path(a.chemin) if a.chemin else chemin_base()
     if not chemin.exists():
         raise SystemExit(f"Base introuvable : {chemin}. Créez-la avec : python -m commun.database.init_db")
     print(f"Sauvegarde : {sauvegarder(chemin)}")
-    cx = connecter(chemin)
     try:
-        ajouts = mettre_a_jour(cx)
-    finally:
-        cx.close()
-    print("Tables et vues créées : " + (", ".join(ajouts) if ajouts else "aucune (déjà à jour)"))
+        print("\n".join(mettre_a_jour(chemin, du=a.du, semaines=a.semaines)))
+    except (RuntimeError, OSError) as e:
+        raise SystemExit(str(e)) from None
     if a.creer_admin:
-        from app_admin.services.authentification_service import AuthentificationAdminService
-        from commun.repositories.administrateur_repository import AdministrateurRepository
-        mdp = getpass.getpass("Mot de passe du nouvel administrateur : ")
-        if len(mdp) < 8 or mdp != getpass.getpass("Confirmation : "):
-            raise SystemExit("Mot de passe refusé : 8 caractères minimum et confirmation identique.")
-        AuthentificationAdminService(AdministrateurRepository(lambda: connecter(chemin))).creer_compte(a.creer_admin, mdp)
-        print(f"Administrateur « {a.creer_admin} » créé.")
+        _creer_admin(chemin, a.creer_admin)
 
 
 if __name__ == "__main__":

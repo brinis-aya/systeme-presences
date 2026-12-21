@@ -4,127 +4,132 @@ from __future__ import annotations
 
 import sqlite3
 
-from commun.repositories.agent_repository import _A_LUI, _PERSONNES
-from commun.repositories.base import Depot
+from commun.repositories.agent_repository import PERSONNES
+from commun.repositories.base import GROUPES_DE_LA_SEANCE, Depot, duree
 
-_SEANCE = """SELECT s.id, s.jour, s.heure_debut, s.heure_fin, s.salle_id, s.liste_id, s.enseignant_id,
-                    m.nom || ' ' || t.valeur AS libelle, e.prenom || ' ' || e.nom AS enseignant, l.nom AS groupe, sa.nom AS salle
-             FROM seance s JOIN matiere m ON m.id = s.matiere_id JOIN type_seance t ON t.id = s.type_id
-             JOIN enseignant e ON e.id = s.enseignant_id JOIN liste l ON l.id = s.liste_id JOIN salle sa ON sa.id = s.salle_id"""
+_SEANCE = f"""SELECT s.idseance AS id, s.date, substr(s.heuredebut, 1, 5) AS heure_debut, substr(s.heurefin, 1, 5) AS heure_fin,
+                     s.heurearriveeenseignant AS arrivee, s.etat, m.nom || ' ' || s.type AS libelle, p.prenom || ' ' || p.nom AS enseignant,
+                     COALESCE({GROUPES_DE_LA_SEANCE}, '') AS groupe, sa.nom AS salle
+              FROM seance s JOIN matiere m USING(idmatiere) JOIN personne p ON p.idpersonne = s.idenseignant JOIN salle sa USING(idsalle)"""
+# étudiants attendus à la séance ? : une seule fois chacun, même membres de deux groupes
+_ATTENDUS = """SELECT DISTINCT a.idetudiant FROM seanceliste sl JOIN appartenance a USING(idliste)
+               JOIN utilisateur u ON u.idpersonne = a.idetudiant WHERE u.statut = 'ACTIF' AND sl.idseance = ?"""
+_RESPONSABLES = "SELECT r.idpersonne FROM responsabledepartement r JOIN utilisateur u USING(idpersonne) WHERE u.statut = 'ACTIF' ORDER BY r.idpersonne"
+_POINT = """SELECT p.idpoint AS id, p.nom AS identifiant, p.statut = 'ACTIF' AS actif, p.idsalle AS salle_id, s.nom AS salle
+            FROM pointcontrole p LEFT JOIN salle s USING(idsalle)"""
 
 
 class ServeurLocalRepository(Depot):
     # ---------- lectures pour la décision ---------------------------------------------------------------
+    def seuils(self) -> sqlite3.Row | None:
+        """shortcut: seuils du premier responsable qui en a réglé ; à relier au département quand il y en aura plusieurs."""
+        return self._un(f"SELECT * FROM seuil WHERE idresponsable IN ({_RESPONSABLES}) ORDER BY idresponsable LIMIT 1")
+
     def point(self, id_: int) -> sqlite3.Row | None:
-        return self._un("""SELECT p.id, p.identifiant, p.actif, p.salle_id, s.nom AS salle
-                           FROM point_controle p LEFT JOIN salle s ON s.id = p.salle_id WHERE p.id = ?""", (id_,))
+        return self._un(f"{_POINT} WHERE p.idpoint = ?", (id_,))
 
     def points(self) -> list[sqlite3.Row]:
-        return self._lire("""SELECT p.id, p.identifiant, p.actif, p.salle_id, s.nom AS salle
-                             FROM point_controle p LEFT JOIN salle s ON s.id = p.salle_id ORDER BY s.nom, p.identifiant""")
+        return self._lire(f"{_POINT} ORDER BY s.nom, p.nom")
 
-    def porteur(self, uid: str) -> sqlite3.Row | None:
-        """Personne au badge actif portant ce UID (RG-01), comptes archivés exclus."""
-        return self._un(f"SELECT p.type, p.id, p.personne FROM badge b JOIN ({_PERSONNES}) p ON {_A_LUI.format(b='b')} "
-                        "WHERE b.uid = ? AND b.actif = 1", (uid,))
-
-    def uid_connu(self, uid: str) -> bool:
-        return self._un("SELECT 1 FROM badge WHERE uid = ?", (uid,)) is not None
+    def badge(self, uid: str) -> sqlite3.Row | None:
+        """Badge portant cet UID ; type / id / personne sont vides si le badge est désactivé ou le compte supprimé."""
+        return self._un(f"""SELECT b.idbadge, p.type, p.id, p.personne FROM badge b
+                            LEFT JOIN ({PERSONNES}) p ON p.id = b.idpersonne AND b.statut = 'ACTIF' WHERE b.uid = ?""", (uid,))
 
     def badges_actifs(self) -> list[sqlite3.Row]:
-        return self._lire(f"SELECT p.type, p.id, p.personne, b.uid FROM badge b JOIN ({_PERSONNES}) p ON {_A_LUI.format(b='b')} "
-                          "WHERE b.actif = 1 ORDER BY p.type, p.personne")
+        return self._lire(f"SELECT p.type, p.id, p.personne, b.uid FROM badge b JOIN ({PERSONNES}) p ON p.id = b.idpersonne "
+                          "WHERE b.statut = 'ACTIF' ORDER BY p.type, p.personne")
 
-    def seances_du_jour(self, jour: str, *, salle_id: int | None = None, enseignant_id: int | None = None,
+    def seances_du_jour(self, date: str, *, salle_id: int | None = None, enseignant_id: int | None = None,
                         etudiant_id: int | None = None) -> list[sqlite3.Row]:
         return self._lire(
-            f"""{_SEANCE} WHERE s.jour = ? AND (? IS NULL OR s.salle_id = ?) AND (? IS NULL OR s.enseignant_id = ?)
-                AND (? IS NULL OR s.liste_id IN (SELECT liste_id FROM liste_etudiant WHERE etudiant_id = ?))
-                ORDER BY s.heure_debut""",
-            (jour, salle_id, salle_id, enseignant_id, enseignant_id, etudiant_id, etudiant_id))
+            f"""{_SEANCE} WHERE s.date = ? AND (? IS NULL OR s.idsalle = ?) AND (? IS NULL OR s.idenseignant = ?)
+                AND (? IS NULL OR EXISTS (SELECT 1 FROM seanceliste sl JOIN appartenance a USING(idliste)
+                                          WHERE sl.idseance = s.idseance AND a.idetudiant = ?))
+                ORDER BY s.heuredebut""",
+            (date, salle_id, salle_id, enseignant_id, enseignant_id, etudiant_id, etudiant_id))
 
-    def seance_jour(self, seance_id: int, date: str) -> sqlite3.Row | None:
-        return self._un("SELECT * FROM seance_jour WHERE seance_id = ? AND date_seance = ?", (seance_id, date))
-
-    def pointage(self, seance_id: int, date: str, etudiant_id: int) -> sqlite3.Row | None:
-        return self._un("SELECT * FROM pointage WHERE seance_id = ? AND date_seance = ? AND etudiant_id = ?",
-                        (seance_id, date, etudiant_id))
+    def presence(self, seance_id: int, etudiant_id: int) -> sqlite3.Row | None:
+        return self._un("SELECT * FROM presence WHERE idseance = ? AND idetudiant = ?", (seance_id, etudiant_id))
 
     def derniere_entree(self, etudiant_id: int, date: str, salle_id: int) -> sqlite3.Row | None:
-        """Pointage d'entrée de l'étudiant aujourd'hui dans cette salle, pour le badgeage de sortie."""
-        return self._un("""SELECT p.* FROM pointage p JOIN seance s ON s.id = p.seance_id
-                           WHERE p.etudiant_id = ? AND p.date_seance = ? AND s.salle_id = ? AND p.entree IS NOT NULL
-                           ORDER BY p.entree DESC LIMIT 1""", (etudiant_id, date, salle_id))
+        """Présence de l'étudiant entré ce jour dans cette salle, pour le badgeage de sortie."""
+        return self._un("""SELECT p.* FROM presence p JOIN seance s USING(idseance)
+                           WHERE p.idetudiant = ? AND s.date = ? AND s.idsalle = ? AND p.heureentree IS NOT NULL
+                           ORDER BY p.heureentree DESC LIMIT 1""", (etudiant_id, date, salle_id))
 
-    def entrees_avant(self, seance_id: int, date: str, limite: str) -> int:
-        return self._un("SELECT COUNT(*) FROM pointage WHERE seance_id = ? AND date_seance = ? AND entree <= ?",
-                        (seance_id, date, limite))[0]
+    def entrees_avant(self, seance_id: int, limite: str) -> int:
+        return self._un("SELECT COUNT(*) FROM presence WHERE idseance = ? AND heureentree <= ?", (seance_id, limite))[0]
 
-    def effectif(self, liste_id: int) -> int:
-        return self._un("SELECT COUNT(*) FROM liste_etudiant le JOIN etudiant_actif e ON e.id = le.etudiant_id WHERE le.liste_id = ?",
-                        (liste_id,))[0]
+    def effectif(self, seance_id: int) -> int:
+        return self._un(f"SELECT COUNT(*) FROM ({_ATTENDUS})", (seance_id,))[0]
+
+    def nombre_responsables(self) -> int:
+        return self._un(f"SELECT COUNT(*) FROM ({_RESPONSABLES})")[0]
 
     # ---------- écritures : le passage et sa trace dans la même transaction ------------------------------
-    def enregistrer_passage(self, journal: dict, *, arrivee: tuple[int, str, str] | None = None,
-                            entree: tuple[int, str, int, str, str] | None = None,
-                            sortie: tuple[int, str, int, str] | None = None) -> None:
-        """journal : colonnes de journal_acces. arrivee : (seance_id, date, instant).
-        entree : (seance_id, date, etudiant_id, instant, statut). sortie : (seance_id, date, etudiant_id, instant)."""
+    def enregistrer_tentative(self, tentative: dict, *, arrivee: bool = False, entree: tuple[int, str] | None = None) -> None:
+        """tentative : colonnes de tentativeacces. arrivee : l'enseignant ouvre la séance. entree : (étudiant, statut)."""
         with self._transaction() as cx:
-            cx.execute("""INSERT INTO journal_acces(horodatage, uid, type_personne, personne_id, personne, salle_id, salle,
-                                                    point_controle_id, sens, decision, motif)
-                          VALUES (:horodatage, :uid, :type_personne, :personne_id, :personne, :salle_id, :salle,
-                                  :point_controle_id, :sens, :decision, :motif)""", journal)
-            if arrivee:
-                cx.execute("INSERT OR IGNORE INTO seance_jour(seance_id, date_seance) VALUES (?, ?)", arrivee[:2])
-                cx.execute("UPDATE seance_jour SET enseignant_arrive_le = ? WHERE seance_id = ? AND date_seance = ? "
-                           "AND enseignant_arrive_le IS NULL", (arrivee[2], *arrivee[:2]))
+            cx.execute("""INSERT INTO tentativeacces(uid, dateheure, decision, motif, idbadge, idsalle, idpoint, idseance)
+                          VALUES (:uid, :dateheure, :decision, :motif, :idbadge, :idsalle, :idpoint, :idseance)""", tentative)
+            if arrivee:                                                   # le premier badgeage est retenu
+                cx.execute("UPDATE seance SET heurearriveeenseignant = ?, etat = 'OUVERTE' WHERE idseance = ? AND heurearriveeenseignant IS NULL",
+                           (tentative["dateheure"][11:], tentative["idseance"]))
             if entree:
-                cx.execute("INSERT OR IGNORE INTO seance_jour(seance_id, date_seance) VALUES (?, ?)", entree[:2])
-                cx.execute("INSERT OR IGNORE INTO pointage(seance_id, date_seance, etudiant_id, entree, statut) VALUES (?,?,?,?,?)", entree)
-            if sortie:
-                cx.execute("UPDATE pointage SET sortie = ? WHERE seance_id = ? AND date_seance = ? AND etudiant_id = ? AND sortie IS NULL",
-                           (sortie[3], *sortie[:3]))
+                cx.execute("INSERT OR IGNORE INTO presence(heureentree, statut, idetudiant, idseance) VALUES (?, ?, ?, ?)",
+                           (tentative["dateheure"], entree[1], entree[0], tentative["idseance"]))
+
+    def enregistrer_sortie(self, presence: sqlite3.Row, instant: str) -> None:
+        with self._transaction() as cx:
+            cx.execute("UPDATE presence SET heuresortie = ?, dureeeffective = ? WHERE idpresence = ? AND heuresortie IS NULL",
+                       (instant, duree(presence["heureentree"], instant), presence["idpresence"]))
 
     # ---------- échéances (idempotentes : relancées à chaque tic d'horloge) ------------------------------
-    def marquer_enseignant_absent(self, seance_id: int, date: str, instant: str, message: str) -> None:
-        with self._transaction() as cx:
-            cx.execute("INSERT OR IGNORE INTO seance_jour(seance_id, date_seance) VALUES (?, ?)", (seance_id, date))
-            cx.execute("UPDATE seance_jour SET etat = 'enseignant_absent' WHERE seance_id = ? AND date_seance = ?", (seance_id, date))
-            cx.execute("INSERT OR IGNORE INTO notification(horodatage, type, seance_id, date_seance, message) "
-                       "VALUES (?, 'enseignant_absent', ?, ?, ?)", (instant, seance_id, date, message))
+    @staticmethod
+    def _notifier(cx: sqlite3.Connection, type_: str, seance_id: int, instant: str, contenu: str) -> None:
+        """Une notification par responsable actif (idresponsable est obligatoire)."""
+        cx.execute(f"""INSERT INTO notification(contenu, dateenvoi, type, statut, idseance, idresponsable)
+                       SELECT ?, ?, ?, 'NON_TRAITEE', ?, idpersonne FROM ({_RESPONSABLES})""", (contenu, instant, type_, seance_id))
 
-    def creer_pv(self, pv: dict, message: str) -> None:
+    def marquer_enseignant_absent(self, seance_id: int, instant: str, message: str) -> None:
         with self._transaction() as cx:
-            cx.execute("""INSERT OR IGNORE INTO pv_absence(horodatage, seance_id, date_seance, seance, enseignant, groupe, salle,
-                                                         enseignant_arrive_le, effectif)
-                          VALUES (:horodatage, :seance_id, :date_seance, :seance, :enseignant, :groupe, :salle,
-                                  :enseignant_arrive_le, :effectif)""", pv)
-            cx.execute("INSERT OR IGNORE INTO notification(horodatage, type, seance_id, date_seance, message) "
-                       "VALUES (?, 'pv_absence_collective', ?, ?, ?)", (pv["horodatage"], pv["seance_id"], pv["date_seance"], message))
+            if cx.execute("UPDATE seance SET etat = 'ENSEIGNANT_ABSENT' WHERE idseance = ? AND etat = 'PLANIFIEE'", (seance_id,)).rowcount:
+                self._notifier(cx, "ENSEIGNANT_ABSENT", seance_id, instant, message)
 
-    def marquer_absents(self, seance_id: int, date: str, liste_id: int) -> None:
+    def creer_pv(self, seance_id: int, instant: str, description: str, message: str) -> None:
+        """Un PV par séance, attribué au premier responsable actif ; sans responsable, il sera créé dès qu'il y en aura un."""
         with self._transaction() as cx:
-            cx.execute("""INSERT OR IGNORE INTO pointage(seance_id, date_seance, etudiant_id, statut)
-                          SELECT ?, ?, le.etudiant_id, 'absent' FROM liste_etudiant le
-                          JOIN etudiant_actif e ON e.id = le.etudiant_id WHERE le.liste_id = ?""", (seance_id, date, liste_id))
+            if cx.execute(f"""INSERT OR IGNORE INTO procesverbal(datecreation, description, type, idseance, idresponsable)
+                              SELECT ?, ?, 'ABSENCE_COLLECTIVE', ?, idpersonne FROM ({_RESPONSABLES} LIMIT 1)""",
+                          (instant, description, seance_id)).rowcount:
+                self._notifier(cx, "ABSENCE_COLLECTIVE", seance_id, instant, message)
 
-    def marquer_sorties_non_badgees(self, seance_id: int, date: str) -> None:
+    def terminer(self, seance_id: int) -> None:
+        """Fin de séance : les étudiants attendus sans présence sont absents (EF-12)."""
         with self._transaction() as cx:
-            cx.execute("""UPDATE pointage SET statut = 'sortie_non_badgee' WHERE seance_id = ? AND date_seance = ?
-                          AND entree IS NOT NULL AND sortie IS NULL AND statut IN ('present', 'en_retard')""", (seance_id, date))
+            cx.execute(f"INSERT OR IGNORE INTO presence(statut, idetudiant, idseance) SELECT 'ABSENT', idetudiant, ? FROM ({_ATTENDUS})",
+                       (seance_id, seance_id))
+            cx.execute("UPDATE seance SET etat = 'TERMINEE' WHERE idseance = ?", (seance_id,))
+
+    def marquer_sorties_non_badgees(self, seance_id: int) -> None:
+        """Une présence déjà corrigée par l'enseignant garde le statut qu'il a choisi (EF-14)."""
+        with self._transaction() as cx:
+            cx.execute("""UPDATE presence SET statut = 'SORTIE_NON_BADGEE' WHERE idseance = ? AND heureentree IS NOT NULL AND heuresortie IS NULL
+                          AND statut IN ('PRESENT', 'EN_RETARD') AND idpresence NOT IN (SELECT idpresence FROM correction)""", (seance_id,))
 
     # ---------- consultation (simulateur) ------------------------------------------------------------------
-    def pointages(self, seance_id: int, date: str, liste_id: int) -> list[sqlite3.Row]:
-        """Tous les étudiants du groupe, badgés ou non."""
-        return self._lire("""SELECT e.id, e.prenom || ' ' || e.nom AS etudiant, p.entree, p.sortie, p.statut
-                             FROM liste_etudiant le JOIN etudiant_actif e ON e.id = le.etudiant_id
-                             LEFT JOIN pointage p ON p.etudiant_id = e.id AND p.seance_id = ? AND p.date_seance = ?
-                             WHERE le.liste_id = ? ORDER BY e.nom, e.prenom""", (seance_id, date, liste_id))
+    def presences(self, seance_id: int) -> list[sqlite3.Row]:
+        """Tous les étudiants attendus, badgés ou non."""
+        return self._lire(f"""SELECT p.prenom || ' ' || p.nom AS etudiant, pr.heureentree, pr.heuresortie, pr.statut
+                              FROM ({_ATTENDUS}) x JOIN personne p ON p.idpersonne = x.idetudiant
+                              LEFT JOIN presence pr ON pr.idetudiant = x.idetudiant AND pr.idseance = ? ORDER BY p.nom, p.prenom""", (seance_id, seance_id))
 
     def notifications(self, limite: int = 50) -> list[sqlite3.Row]:
-        return self._lire("SELECT horodatage, type, message FROM notification ORDER BY id DESC LIMIT ?", (limite,))
+        return self._lire("""SELECT dateenvoi, type, contenu FROM notification GROUP BY idseance, type
+                             ORDER BY MAX(idnotification) DESC LIMIT ?""", (limite,))
 
     def passages(self, point_id: int, limite: int = 50) -> list[sqlite3.Row]:
-        return self._lire("""SELECT horodatage, personne, uid, sens, decision, motif FROM journal_acces
-                             WHERE point_controle_id = ? ORDER BY id DESC LIMIT ?""", (point_id, limite))
+        return self._lire("""SELECT t.dateheure, t.uid, t.decision, t.motif, p.prenom || ' ' || p.nom AS personne FROM tentativeacces t
+                             LEFT JOIN badge b USING(idbadge) LEFT JOIN personne p USING(idpersonne)
+                             WHERE t.idpoint = ? ORDER BY t.idacces DESC LIMIT ?""", (point_id, limite))

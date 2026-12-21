@@ -15,6 +15,7 @@ from app_responsable.views.tableau_de_bord_view import ACCES_RAPIDE, TableauDeBo
 from commun.database.connexion import connecter
 from commun.models.tableau_de_bord import Statistiques
 from commun.repositories.tableau_de_bord_repository import TableauDeBordRepository
+from tests.outils_admin import creer_compte
 from tests.outils_ui import FaussePage
 from tests.test_coque import parcourir, par_cle, textes
 
@@ -32,19 +33,20 @@ def horloge(monkeypatch):
 @pytest.fixture
 def base(bd):
     """Base de test : 1 enseignant, 3 étudiants (2 M1 isi, 1 L3 reseau), 2 salles, 3 séances le dimanche."""
+    creer_compte(bd, "enseignant", "alice", nom="Durand", prenom="Alice", id_=1)
+    for i in (10, 11, 12):
+        creer_compte(bd, "etudiant", f"M{i}", nom=f"Nom{i}", prenom=f"Pre{i}", id_=i)
     bd.executescript("""
         INSERT INTO niveau VALUES (1,'L3'),(2,'M1');
         INSERT INTO specialite VALUES (1,'isi'),(2,'reseau');
         INSERT INTO matiere VALUES (1,'Algo'),(2,'Reseaux');
-        INSERT INTO salle VALUES (1,'B2'),(2,'A1');
-        INSERT INTO type_seance VALUES (1,'TP'),(2,'TD'),(3,'COUR');
-        INSERT INTO enseignant VALUES (1,'Durand','Alice','a@x.dz','alice','h');
-        INSERT INTO etudiant VALUES (10,'M10','Nom10','Pre10',2,1),(11,'M11','Nom11','Pre11',2,1),(12,'M12','Nom12','Pre12',1,2);
+        INSERT INTO salle VALUES (1,'B2','TD'),(2,'A1','TD');
         INSERT INTO liste VALUES (1,'M1_ISI',2,1),(2,'L3_RES',1,2);
-        INSERT INTO liste_etudiant VALUES (1,10),(1,11),(2,12);
-        INSERT INTO seance VALUES (1,'Dimanche','08:00','09:30',1,1,1,3,1),
-                                  (2,'Dimanche','09:30','11:00',1,2,1,1,1),
-                                  (3,'Dimanche','10:00','11:00',1,1,2,2,2);
+        INSERT INTO appartenance VALUES (10,1),(11,1),(12,2);
+        INSERT INTO seance(idseance,date,heuredebut,heurefin,idenseignant,idmatiere,idsalle,type) VALUES
+            (1,'2026-12-13','08:00:00','09:30:00',1,1,1,'COURS'), (2,'2026-12-13','09:30:00','11:00:00',1,2,1,'TP'),
+            (3,'2026-12-13','10:00:00','11:00:00',1,1,2,'TD');
+        INSERT INTO seanceliste VALUES (1,1),(2,1),(3,2);
     """)
     bd.commit()
     return bd
@@ -59,11 +61,12 @@ def service(bd):
     return TableauDeBordService(TableauDeBordRepository(lambda: connecter(c)))
 
 
-def ajouter_rapport(bd, id_, date, matiere, statuts):
-    bd.execute("INSERT INTO rapport(id,code,nom,date_saisie,statut,matiere_id,liste_id) VALUES (?,?,?,?,?,?,1)",
-               (id_, f"R{id_}", f"Rapport {id_}", date, "SAISI_SEMAINE", matiere))
+def ajouter_presences(bd, id_, instant, matiere, statuts):
+    """Une séance passée (id 100 + id_) et ses présences."""
+    bd.execute("INSERT INTO seance(idseance,date,heuredebut,heurefin,idenseignant,idmatiere,idsalle,type) VALUES (?,?,'18:00:00','19:00:00',1,?,1,'TD')",
+               (100 + id_, instant[:10], matiere))
     for etu, st in statuts.items():
-        bd.execute("INSERT INTO presence VALUES (?,?,?)", (id_, etu, st))
+        bd.execute("INSERT INTO presence(heureentree,statut,idetudiant,idseance) VALUES (?,?,?,?)", (None if st == "ABSENT" else instant, st, etu, 100 + id_))
     bd.commit()
 
 
@@ -85,9 +88,9 @@ def test_taux_de_presence_arrondi_comme_en_java(presents, absents, attendu):
     assert Statistiques(0, 0, 0, 0, presents, absents).taux_presence == attendu     # 12,5 -> 13 et 87,5 -> 88 (Math.round)
 
 
-def test_taux_calcule_depuis_rapport_et_presence(base, horloge):
-    ajouter_rapport(base, 1, "2026-12-06 08:00:00", 1, {10: "present", 11: "absent", 12: "present"})
-    ajouter_rapport(base, 2, "2026-12-07 08:00:00", 2, {10: "present", 11: "present"})
+def test_taux_calcule_depuis_les_presences(base, horloge):
+    ajouter_presences(base, 1, "2026-12-06 08:00:00", 1, {10: "PRESENT", 11: "ABSENT", 12: "PRESENT"})
+    ajouter_presences(base, 2, "2026-12-07 08:00:00", 2, {10: "PRESENT", 11: "PRESENT"})
     s = service(base).charger().statistiques
     assert (s.presents, s.absents, s.total_presences, s.taux_presence) == (4, 1, 5, 80)
 
@@ -101,7 +104,7 @@ def test_taux_calcule_depuis_rapport_et_presence(base, horloge):
     (datetime(2026, 12, 13, 10, 0), [2, 3]),
     (datetime(2026, 12, 13, 10, 59), [2, 3]),
     (datetime(2026, 12, 13, 11, 0), []),
-    (datetime(2026, 12, 14, 9, 0), []),                     # lundi : aucune séance
+    (datetime(2026, 12, 20, 9, 0), []),                     # le dimanche suivant : la séance n'est pas hebdomadaire
     (datetime(2026, 12, 11, 9, 0), []),                     # vendredi
 ])
 def test_cours_en_cours_selon_le_jour_et_l_heure(base, horloge, instant, attendus):
@@ -141,7 +144,7 @@ def test_toutes_les_salles_occupees(base, horloge):
 
 
 def test_une_salle_occupee_par_deux_seances_compte_une_fois(base, horloge):
-    base.execute("INSERT INTO seance VALUES (4,'Dimanche','09:30','10:30',1,1,1,1,2)")   # même salle B2 que la séance 2, chevauchement volontaire
+    base.execute("INSERT INTO seance(idseance,date,heuredebut,heurefin,idenseignant,idmatiere,idsalle,type) VALUES (4,'2026-12-13','09:30:00','10:30:00',1,1,1,'TP')")   # même salle B2 que la séance 2, chevauchement volontaire
     base.commit()
     horloge(datetime(2026, 12, 13, 10, 0))
     s = service(base).charger().salles
@@ -149,14 +152,14 @@ def test_une_salle_occupee_par_deux_seances_compte_une_fois(base, horloge):
 
 
 # ---------- activité récente ---------------------------------------------------------------------------------------------
-def test_activite_vide_sans_rapport(base, horloge):
+def test_activite_vide_sans_presence(base, horloge):
     assert service(base).charger().activites == ()
 
 
 def test_activite_triee_par_date_decroissante(base, horloge):
-    ajouter_rapport(base, 1, "2026-12-01 08:00:00", 1, {10: "present"})
-    ajouter_rapport(base, 2, "2026-12-08 09:00:00", 2, {11: "absent"})
-    ajouter_rapport(base, 3, "2026-12-05 10:00:00", 1, {12: "present"})
+    ajouter_presences(base, 1, "2026-12-01 08:00:00", 1, {10: "PRESENT"})
+    ajouter_presences(base, 2, "2026-12-08 09:00:00", 2, {11: "ABSENT"})
+    ajouter_presences(base, 3, "2026-12-05 10:00:00", 1, {12: "PRESENT"})
     a = service(base).charger().activites
     assert [(x.etudiant, x.present, x.matiere, x.date) for x in a] == [
         ("Pre11 Nom11", False, "Reseaux", "2026-12-08"), ("Pre12 Nom12", True, "Algo", "2026-12-05"), ("Pre10 Nom10", True, "Algo", "2026-12-01")]
@@ -164,8 +167,8 @@ def test_activite_triee_par_date_decroissante(base, horloge):
 
 def test_activite_limitee_a_dix(base, horloge):
     for i in range(1, 13):
-        base.execute("INSERT INTO etudiant VALUES (?,?,?,?,2,1)", (100 + i, f"X{i}", f"N{i:02d}", "P"))
-        ajouter_rapport(base, i, f"2026-12-{i:02d} 08:00:00", 1, {100 + i: "present"})
+        creer_compte(base, "etudiant", f"X{i}", id_=100 + i)
+        ajouter_presences(base, i, f"2026-12-{i:02d} 08:00:00", 1, {100 + i: "PRESENT"})
     a = service(base).charger().activites
     assert len(a) == 10 and a[0].date == "2026-12-12" and a[-1].date == "2026-12-03"
 
@@ -173,6 +176,13 @@ def test_activite_limitee_a_dix(base, horloge):
 # ---------- répartitions pour les graphiques ---------------------------------------------------------------------------
 def test_etudiants_par_classe(base, horloge):
     assert [(r.libelle, r.valeur) for r in service(base).charger().etudiants_par_classe] == [("M1 isi", 2), ("L3 reseau", 1)]
+
+
+def test_comptes_supprimes_et_double_groupe(base, horloge):
+    base.executescript("INSERT INTO liste VALUES (3,'M1_B',2,1); INSERT INTO appartenance VALUES (10,3);")
+    creer_compte(base, "etudiant", "PARTI", statut="SUPPRIME")
+    d = service(base).charger()
+    assert d.statistiques.etudiants == 3 and [(r.libelle, r.valeur) for r in d.etudiants_par_classe] == [("M1 isi", 2), ("L3 reseau", 1)]
 
 
 def test_seances_par_jour_complete_a_zero(base, horloge):
@@ -223,16 +233,16 @@ def vue(base, naviguer=None, largeur=1280):
 
 def test_vue_avec_donnees(base, horloge):
     horloge(datetime(2026, 12, 13, 8, 30))
-    ajouter_rapport(base, 1, "2026-12-06 08:00:00", 1, {10: "present", 11: "absent", 12: "present"})
+    ajouter_presences(base, 1, "2026-12-06 08:00:00", 1, {10: "PRESENT", 11: "ABSENT", 12: "PRESENT"})
     _, v = vue(base)
     t = textes(v.racine)
     for attendu in ("dimanche 13 décembre 2026", "Mis à jour à 08:30", "Total étudiants", "Total enseignants", "Total listes", "Total séances",
-                    "Taux de présence", "Cours en cours", "Salles libres", "Salles libres (1/2) - 08:30", "Algo (COUR)", "08:00 - 09:30", "Salle B2",
+                    "Taux de présence", "Cours en cours", "Salles libres", "Salles libres (1/2) - 08:30", "Algo (COURS)", "08:00 - 09:30", "Salle B2",
                     "M1 isi", "Alice Durand", "Activité récente", "Pre10 Nom10", "Présent - Algo - 2026-12-06", "Absent - Algo - 2026-12-06",
                     "Accès rapide", "Synchronisation automatique activée", "67%", "A1", "Libre"):
         assert attendu in t, attendu
     valeur = lambda cle: par_cle(v.racine, f"{cle}-valeur").value
-    assert [valeur(c) for c in ("carte-etudiants", "carte-enseignants", "carte-listes", "carte-seances", "carte-taux", "carte-cours", "carte-salles")] == ["3", "1", "2", "3", "67%", "1", "1/2"]
+    assert [valeur(c) for c in ("carte-etudiants", "carte-enseignants", "carte-listes", "carte-seances", "carte-taux", "carte-cours", "carte-salles")] == ["3", "1", "2", "4", "67%", "1", "1/2"]
 
 
 def test_vue_sans_donnees_de_presence_ne_fabrique_rien(base, horloge):
@@ -309,8 +319,7 @@ def test_boucle_actualise_apres_chaque_intervalle_puis_s_arrete(base, horloge, m
 def test_donnees_rechargees_a_chaque_actualisation(base, horloge):
     page, v = vue(base)
     assert par_cle(v.racine, "carte-etudiants-valeur").value == "3"
-    base.execute("INSERT INTO etudiant VALUES (13,'M13','N','P',2,1)")
-    base.commit()
+    creer_compte(base, "etudiant", "M13")
     v._actif = True
     asyncio.run(v._actualiser())
     assert par_cle(v.racine, "carte-etudiants-valeur").value == "4"

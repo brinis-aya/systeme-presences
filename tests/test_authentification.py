@@ -7,16 +7,16 @@ from app_responsable.controllers.connexion_controller import (
 )
 from app_responsable.services.authentification_service import AuthentificationService
 from commun.database.connexion import CHEMIN_PAR_DEFAUT, connecter
+from commun.database.mise_a_jour import mettre_a_jour
 from commun.repositories.responsable_repository import ResponsableRepository
+from tests.outils_admin import creer_compte, fabrique
 from commun.utils.securite import encapsuler_sha256_herite, hacher_mot_de_passe, verifier_mot_de_passe
 import hashlib
 
 
 @pytest.fixture
 def service(bd, tmp_path):
-    bd.execute("INSERT INTO responsable(id,username,mot_de_passe,nom,prenom) VALUES (1,'admin',?,'Dupont','Marie')",
-               (hacher_mot_de_passe("S3cret!", iterations=1000),))
-    bd.commit()
+    creer_compte(bd, "responsable", "admin", hacher_mot_de_passe("S3cret!", iterations=1000), "Dupont", "Marie", id_=1)
     chemin = bd.execute("PRAGMA database_list").fetchone()[2]
     return AuthentificationService(ResponsableRepository(lambda: connecter(chemin))), chemin
 
@@ -40,22 +40,20 @@ def test_injection_sql_sans_effet(service):
 
 
 def test_compte_sans_nom_affiche_identifiant(bd):
-    bd.execute("INSERT INTO responsable(id,username,mot_de_passe) VALUES (2,'bob',?)", (hacher_mot_de_passe("x", iterations=1000),))
-    bd.commit()
+    ResponsableRepository(fabrique(bd)).creer_si_aucun("bob", hacher_mot_de_passe("x", iterations=1000))
     chemin = bd.execute("PRAGMA database_list").fetchone()[2]
     assert AuthentificationService(ResponsableRepository(lambda: connecter(chemin))).authentifier("bob", "x").libelle == "bob"
 
 
 def test_hachage_herite_remplace_apres_connexion_reussie(bd):
     sha = hashlib.sha256(b"ancien").hexdigest()
-    bd.execute("INSERT INTO responsable(id,username,mot_de_passe) VALUES (3,'vieux',?)", (encapsuler_sha256_herite(sha),))
-    bd.commit()
+    creer_compte(bd, "responsable", "vieux", encapsuler_sha256_herite(sha), id_=3)
     chemin = bd.execute("PRAGMA database_list").fetchone()[2]
     s = AuthentificationService(ResponsableRepository(lambda: connecter(chemin)))
     assert s.authentifier("vieux", "mauvais") is None
-    assert bd.execute("SELECT mot_de_passe FROM responsable WHERE id=3").fetchone()[0].startswith("legacy_sha256$")  # inchangé si échec
+    assert bd.execute("SELECT motdepassehash FROM utilisateur WHERE idpersonne=3").fetchone()[0].startswith("legacy_sha256$")  # inchangé si échec
     assert s.authentifier("vieux", "ancien") is not None
-    nouveau = bd.execute("SELECT mot_de_passe FROM responsable WHERE id=3").fetchone()[0]
+    nouveau = bd.execute("SELECT motdepassehash FROM utilisateur WHERE idpersonne=3").fetchone()[0]
     assert nouveau.startswith("pbkdf2_sha256$") and verifier_mot_de_passe("ancien", nouveau)
     assert s.authentifier("vieux", "ancien") is not None      # fonctionne encore après conversion
 
@@ -92,7 +90,9 @@ def test_message_refus_identique_pour_compte_inconnu_et_mauvais_mot_de_passe(ser
 def test_connexion_sur_la_base_migree(tmp_path):
     copie = tmp_path / "copie.db"
     shutil.copy(CHEMIN_PAR_DEFAUT, copie)
+    mettre_a_jour(copie)
+    login = connecter(copie).execute("SELECT login FROM utilisateur JOIN responsabledepartement USING(idpersonne)").fetchone()[0]
     c = ConnexionController(AuthentificationService(ResponsableRepository(lambda: connecter(copie))))
-    assert c.valider("admin", "admin").reussi
-    assert c.valider("admin", "mauvais").statut is Statut.REFUSE
-    assert c.valider("Admin", "admin").statut is Statut.REFUSE
+    assert c.valider(login, "admin").reussi
+    assert c.valider(login, "mauvais").statut is Statut.REFUSE
+    assert c.valider(login.upper(), "admin").statut is Statut.REFUSE

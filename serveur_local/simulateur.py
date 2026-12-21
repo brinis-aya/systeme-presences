@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 import flet as ft
 
-from commun.database.connexion import CHEMIN_PAR_DEFAUT, chemin_base
+from commun.database.connexion import CHEMIN_PAR_DEFAUT, chemin_base, exiger_format_courant
 from commun.utils.composants import afficher_bandeau, bandeau_message, etat_vide, pastille, section
 from commun.utils.theme import Couleurs, Espaces, Rayons, appliquer_theme
 from serveur_local.services.serveur_local_service import Decision, ServeurLocal
@@ -102,10 +102,10 @@ class Simulateur:
         point_id = int(self.point.value) if self.point.value else None
         self.zone_seance.controls = self._seance(point_id, instant)
         passages = self.serveur.passages(point_id) if point_id else []
-        self.zone_passages.controls = [self._passage(p) for p in passages] or [etat_vide(ft.Icons.NFC, "Aucun passage sur ce point")]
+        self.zone_passages.controls = [self._passage(p) for p in passages] or [etat_vide(ft.Icons.NFC, "Aucune entrée sur ce point")]
         self.zone_notifications.controls = [
-            ft.Text(f"{n['horodatage'][:16]}  {n['message']}", size=12,
-                    color=Couleurs.DANGER if n["type"] == "enseignant_absent" else Couleurs.AVERTISSEMENT)
+            ft.Text(f"{n['dateenvoi'][:16]}  {n['contenu']}", size=12,
+                    color=Couleurs.DANGER if n["type"] == "ENSEIGNANT_ABSENT" else Couleurs.AVERTISSEMENT)
             for n in self.serveur.notifications()] or [etat_vide(ft.Icons.NOTIFICATIONS_NONE, "Aucune notification")]
         self.page.update()
 
@@ -113,7 +113,7 @@ class Simulateur:
         s = self.serveur.seance_de_la_salle(point_id, instant) if point_id and instant else None
         if s is None:
             return [etat_vide(ft.Icons.EVENT_BUSY, "Aucune séance ce jour dans cette salle",
-                              "Changez la date (le jour de la semaine compte) ou le point de contrôle.")]
+                              "Changez la date ou le point de contrôle.")]
         arrivee = ("Enseignant absent (notifié)" if s["enseignant_absent"] and not s["arrivee"]
                    else f"Enseignant arrivé à {s['arrivee']}" if s["arrivee"] else "Enseignant pas encore arrivé")
         entete = ft.Text(f"{s['libelle']} · {s['horaire']} · {s['groupe']} · {s['enseignant']}", weight=ft.FontWeight.BOLD, color=Couleurs.TEXTE)
@@ -127,12 +127,12 @@ class Simulateur:
 
     @staticmethod
     def _passage(p) -> ft.Control:
-        couleur = Couleurs.SUCCES if p["decision"] == "autorise" else Couleurs.DANGER
+        couleur = Couleurs.SUCCES if p["decision"] == "AUTORISE" else Couleurs.DANGER
         return ft.Row(spacing=8, controls=[
-            ft.Icon(ft.Icons.LOGIN if p["sens"] == "entree" else ft.Icons.LOGOUT, size=16, color=couleur),
-            ft.Text(p["horodatage"][5:16], size=12, color=Couleurs.TEXTE_DOUX, width=90),
+            ft.Icon(ft.Icons.LOGIN if p["decision"] == "AUTORISE" else ft.Icons.BLOCK, size=16, color=couleur),
+            ft.Text(p["dateheure"][5:16], size=12, color=Couleurs.TEXTE_DOUX, width=90),
             ft.Text(p["personne"] or f"UID {p['uid']}", size=12, color=Couleurs.TEXTE, width=170, no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS),
-            ft.Text(p["motif"] or "", size=12, color=couleur, expand=True),
+            ft.Text(p["motif"], size=12, color=couleur, expand=True),
         ])
 
     def construire(self) -> ft.Control:
@@ -153,7 +153,7 @@ class Simulateur:
             self.bandeau, boitier]))
         droite = ft.Column(expand=True, spacing=Espaces.M, scroll=ft.ScrollMode.AUTO, controls=[
             section("Séance dans la salle", ft.Icons.EVENT, self.zone_seance),
-            section("Derniers passages sur ce point", ft.Icons.HISTORY, self.zone_passages, hauteur_contenu=220),
+            section("Dernières tentatives d'entrée", ft.Icons.HISTORY, self.zone_passages, hauteur_contenu=220),
             section("Notifications au responsable", ft.Icons.NOTIFICATIONS, self.zone_notifications, couleur=Couleurs.AVERTISSEMENT),
         ])
         titre = ft.Column(spacing=2, controls=[
@@ -182,6 +182,7 @@ def lancer() -> None:
         raise SystemExit("Le simulateur écrit des passages et des PV définitifs : utilisez une copie de la base.\n"
                          '  $env:PRESENCES_DB = "$env:TEMP\\essai.db"; python -m serveur_local.simulateur\n'
                          "(ou ajoutez --base-reelle si vous le voulez vraiment)")
+    exiger_format_courant()
     if a.sans_navigateur:
         os.environ["FLET_FORCE_WEB_SERVER"] = "true"
     ft.run(main, host=a.host, port=a.port, view=None if a.sans_navigateur else ft.AppView.WEB_BROWSER)

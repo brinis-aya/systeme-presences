@@ -20,27 +20,27 @@ def personne(s, nom):
 
 
 def test_agents_crud(s, jeu):
-    s.enregistrer_agent(ADMIN, None, {"nom": "Haddad", "prenom": "Omar", "telephone": "0550 12 34 56", "fonction": "ménage"})
+    s.enregistrer_agent(ADMIN, None, {"nom": "Haddad", "prenom": "Omar", "telephone": "0550 12 34 56"})
     with pytest.raises(ErreurMetier, match="déjà enregistré"):
-        s.enregistrer_agent(ADMIN, None, {"nom": "haddad", "prenom": "OMAR", "telephone": "0550 12 34 56", "fonction": ""})
+        s.enregistrer_agent(ADMIN, None, {"nom": "haddad", "prenom": "OMAR", "telephone": "0550 12 34 56"})
     with pytest.raises(ErreurMetier, match="Prénom"):
         s.enregistrer_agent(ADMIN, None, {"nom": "X", "prenom": ""})
     with pytest.raises(ErreurMetier, match="Téléphone invalide"):
         s.enregistrer_agent(ADMIN, None, {"nom": "X", "prenom": "Y", "telephone": "abc"})
     agent = s.lister_agents()[0]
-    s.enregistrer_agent(ADMIN, agent["id"], {"nom": "Haddad", "prenom": "Omar", "telephone": "", "fonction": "maintenance"})
-    assert s.lister_agents("maint")[0]["badge"] == "—"
+    s.enregistrer_agent(ADMIN, agent["id"], {"nom": "Haddad", "prenom": "Omar", "telephone": ""})
+    assert s.lister_agents("omar")[0]["badge"] == "—"
     s.supprimer_agent(ADMIN, agent["id"], "Omar Haddad")
     with pytest.raises(ErreurMetier, match="n'existe plus"):                       # UC21 A2
         s.supprimer_agent(ADMIN, agent["id"], "Omar Haddad")
-    assert [x[0] for x in actions(jeu)] == ["création", "modification", "suppression"]
+    assert [x[0].split(" : ")[0] for x in actions(jeu)] == ["création", "modification", "suppression"]
 
 
 def test_import_agents(s, jeu):
-    s.enregistrer_agent(ADMIN, None, {"nom": "Haddad", "prenom": "Omar", "telephone": "", "fonction": ""})
+    s.enregistrer_agent(ADMIN, None, {"nom": "Haddad", "prenom": "Omar", "telephone": ""})
     apercu = s.analyser_import([
-        {"nom": "Saidi", "prenom": "Nadia", "telephone": "0661000000", "fonction": "ménage", "uid": "04:a2:1b:9c"},
-        {"nom": "Haddad", "prenom": "Omar", "telephone": "", "fonction": ""},              # déjà enregistré
+        {"nom": "Saidi", "prenom": "Nadia", "telephone": "0661000000", "uid": "04:a2:1b:9c"},
+        {"nom": "Haddad", "prenom": "Omar", "telephone": ""},              # déjà enregistré
         {"nom": "Saidi", "prenom": "Nadia", "telephone": "0661000000"},                    # doublon dans le fichier
         {"nom": "", "prenom": "Sans nom"},
         {"nom": "Brahim", "prenom": "Ali", "uid": "04A21B9C"},                             # UID déjà pris dans le fichier
@@ -50,7 +50,7 @@ def test_import_agents(s, jeu):
     assert len(apercu.ignorees) == 2 and len(apercu.erreurs) == 3
     assert s.importer(ADMIN, apercu) == "1 agent(s) importé(s)."
     assert personne(s, "Nadia Saidi")["badge"] == "04A21B9C"
-    assert actions(jeu)[-1][:2] == ("import", "agent")
+    assert actions(jeu)[-1][0] == "import : agent"
 
 
 def test_normaliser_uid():
@@ -68,21 +68,36 @@ def test_associer_badge_rg01(s, jeu):
     with pytest.raises(ErreurMetier, match="Saisissez"):
         s.associer(ADMIN, "etudiant", 10, "P1 N1", " ")
     s.associer(ADMIN, "etudiant", 10, "P1 N1", "11223344")                    # remplacement direct
-    lignes = jeu.execute("SELECT uid, actif, motif_desactivation FROM badge ORDER BY id").fetchall()
-    assert [tuple(l) for l in lignes] == [("AABBCCDD", 0, "remplacé"), ("11223344", 1, None)]
-    assert personne(s, "P1 N1")["anciens"] == 1
+    lignes = jeu.execute("SELECT uid, statut FROM badge ORDER BY idbadge").fetchall()
+    assert [tuple(l) for l in lignes] == [("AABBCCDD", "DESACTIVE"), ("11223344", "ACTIF")]
+    assert personne(s, "P1 N1")["anciens"] == "AABBCCDD"
+    with pytest.raises(ErreurMetier, match="désactivez d'abord"):                   # conflit 10
+        s.associer(ADMIN, "etudiant", 10, "P1 N1", "AABBCCDD")
 
 
 def test_badge_perdu_uc23(s, jeu):
     s.associer(ADMIN, "enseignant", 1, "B A", "AABBCCDD")
-    assert "Carte désactivée" in s.declarer_perdu(ADMIN, "enseignant", 1, "B A")
+    assert "Carte désactivée" in s.declarer_perdu(ADMIN, 1, "B A")
     assert personne(s, "B A")["actif"] is False
     with pytest.raises(ErreurMetier, match="pas de badge actif"):
-        s.declarer_perdu(ADMIN, "enseignant", 1, "B A")
-    with pytest.raises(ErreurMetier, match="déclaré perdu"):                       # un badge perdu ne revient pas
+        s.declarer_perdu(ADMIN, 1, "B A")
+    with pytest.raises(ErreurMetier, match="même s'il est désactivé"):              # jamais pour quelqu'un d'autre
         s.associer(ADMIN, "etudiant", 11, "P2 N2", "AABBCCDD")
+    s.associer(ADMIN, "enseignant", 1, "B A", "AABBCCDD")                       # badge retrouvé : réactivé pour la même personne
+    assert personne(s, "B A")["badge"] == "AABBCCDD"
+    s.declarer_perdu(ADMIN, 1, "B A")
     s.associer(ADMIN, "enseignant", 1, "B A", "55667788")                       # nouveau badge (UC23 étape 5)
-    assert [a[0] for a in actions(jeu)] == ["association", "désactivation", "association"]
+    assert [a[0] for a in actions(jeu)] == ["association : badge", "désactivation : badge"] * 2 + ["association : badge"]
+
+
+def test_agent_supprime_garde_personne_et_badge_desactive(s, jeu):
+    s.enregistrer_agent(ADMIN, None, {"nom": "Haddad", "prenom": "Omar"})
+    id_ = s.lister_agents()[0]["id"]
+    s.associer(ADMIN, "agent", id_, "Omar Haddad", "AABBCCDD")
+    s.supprimer_agent(ADMIN, id_, "Omar Haddad")
+    assert s.lister_agents() == [] and jeu.execute("SELECT statut FROM badge WHERE idpersonne = ?", (id_,)).fetchone()[0] == "DESACTIVE"
+    with pytest.raises(ErreurMetier, match="Omar Haddad"):
+        s.associer(ADMIN, "etudiant", 10, "P1 N1", "AABBCCDD")
 
 
 def test_filtres_personnes(s):
@@ -110,7 +125,7 @@ def test_ecran_badges(s, jeu):
 def test_ecran_agents_import(s):
     page = FaussePage()
     e = liste_agents(page, ContexteAdmin(ADMIN), s)
-    apercu = e.analyser_fichier("agents.csv", "Nom;Prénom;Téléphone;Fonction\nSaidi;Nadia;0661000000;ménage\n".encode("cp1252"))
+    apercu = e.analyser_fichier("agents.csv", "Nom;Prénom;Téléphone\nSaidi;Nadia;0661000000\n".encode("cp1252"))
     e.afficher_apercu(apercu)
     page.dialogue.actions[1].on_click(None)
-    assert texte_bandeau(e.bandeau) == "1 agent(s) importé(s)." and e.lignes[0]["fonction"] == "ménage"
+    assert texte_bandeau(e.bandeau) == "1 agent(s) importé(s)." and e.lignes[0]["telephone"] == "0661000000"

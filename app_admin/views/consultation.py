@@ -13,12 +13,13 @@ def liste_emplois_du_temps(page, ctx: ContexteAdmin, service: EmploiDuTempsServi
     s, a = service or EmploiDuTempsService(), ctx.compte
     return EcranListe(page, ctx, ConfigListe(
         nom="Emplois du temps",
-        colonnes=(Colonne("jour", "Jour"), Colonne("horaire", "Horaire"), Colonne("matiere", "Matière"), Colonne("type", "Type"),
-                  Colonne("enseignant", "Enseignant"), Colonne("groupe", "Groupe"), Colonne("salle", "Salle")),
-        charger=lambda f: s.lister(f["groupe"], f["enseignant"], f["salle"]),
+        colonnes=(Colonne("date", "Date"), Colonne("jour", "Jour"), Colonne("horaire", "Horaire"), Colonne("matiere", "Matière"), Colonne("type", "Type"),
+                  Colonne("enseignant", "Enseignant"), Colonne("groupe", "Groupes"), Colonne("salle", "Salle"), Colonne("etat", "État")),
+        charger=lambda f: s.lister(f["groupe"], f["enseignant"], f["salle"], f["du"], f["au"]),
         filtres=(Filtre("groupe", "Groupe", lambda: s.choix("groupe"), largeur=200),
                  Filtre("enseignant", "Enseignant", lambda: s.choix("enseignant"), largeur=220),
-                 Filtre("salle", "Salle", lambda: s.choix("salle"), largeur=150)),
+                 Filtre("salle", "Salle", lambda: s.choix("salle"), largeur=150), Filtre("du", "Du", aide="JJ/MM/AAAA", largeur=140),
+                 Filtre("au", "Au", aide="JJ/MM/AAAA", largeur=140)),
         importer=ConfigImport(s.analyser_import, lambda ap: s.importer(a, ap), COLONNES),
         recherche=None, vide="Aucune séance",
     ))
@@ -29,7 +30,7 @@ def liste_journal(page, ctx: ContexteAdmin, service: ConsultationService | None 
     return EcranListe(page, ctx, ConfigListe(
         nom="Journal des accès",
         colonnes=(Colonne("date", "Date"), Colonne("heure", "Heure"), Colonne("personne", "Personne"), Colonne("type_personne", "Type"),
-                  Colonne("uid", "UID"), Colonne("salle", "Salle"), Colonne("sens", "Sens"), Colonne("decision", "Décision"), Colonne("motif", "Motif")),
+                  Colonne("uid", "UID"), Colonne("salle", "Salle"), Colonne("point", "Point de contrôle"), Colonne("decision", "Décision"), Colonne("motif", "Motif")),
         charger=lambda f: s.journal(f["salle"], f["du"], f["au"], f["texte"], f["decision"]),
         filtres=(Filtre("salle", "Salle", s.salles_du_journal, largeur=150), Filtre("du", "Du", aide="JJ/MM/AAAA", largeur=140),
                  Filtre("au", "Au", aide="JJ/MM/AAAA", largeur=140), Filtre("decision", "Décision", lambda: list(DECISIONS.items()), largeur=150)),
@@ -53,10 +54,10 @@ def liste_actions(page, ctx: ContexteAdmin, s: ConsultationService) -> EcranList
     return EcranListe(page, ctx, ConfigListe(
         nom="Historique des actions",
         colonnes=(Colonne("horodatage", "Date"), Colonne("acteur", "Auteur"), Colonne("role", "Rôle"), Colonne("action", "Action"),
-                  Colonne("objet", "Objet"), Colonne("detail", "Détail")),
+                  Colonne("detail", "Détail")),
         charger=lambda f: s.actions(f["texte"], f["date"]),
         filtres=(Filtre("date", "Date", aide="JJ/MM/AAAA", largeur=140),),
-        recherche="Auteur, objet, détail...", exporter=False, vide="Aucun résultat",
+        recherche="Auteur, action, détail...", exporter=False, vide="Aucun résultat",
     ))
 
 

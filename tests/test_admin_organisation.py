@@ -34,13 +34,13 @@ def test_niveaux_crud_et_trace(niveaux, jeu):
     id_m2 = next(n["id"] for n in niveaux.lister() if n["nom"] == "M2")
     niveaux.modifier(ADMIN, id_m2, "D1")
     niveaux.supprimer(ADMIN, id_m2, "D1")
-    assert actions(jeu) == [("création", "niveau", "M2"), ("modification", "niveau", "M2 -> D1"), ("suppression", "niveau", "D1")]
+    assert actions(jeu) == [("création : niveau", "M2"), ("modification : niveau", "M2 -> D1"), ("suppression : niveau", "D1")]
 
 
 def test_niveau_utilise_non_supprimable(niveaux, jeu):
     with pytest.raises(ErreurMetier, match="1 groupe.*2 étudiant"):
         niveaux.supprimer(ADMIN, 2, "M1")
-    assert jeu.execute("SELECT COUNT(*) FROM niveau WHERE id=2").fetchone()[0] == 1
+    assert jeu.execute("SELECT COUNT(*) FROM niveau WHERE idniveau=2").fetchone()[0] == 1
 
 
 def test_import_niveaux(niveaux, jeu):
@@ -49,7 +49,7 @@ def test_import_niveaux(niveaux, jeu):
     assert apercu.erreurs == ["Ligne 4 : nom vide."]
     assert apercu.ignorees == ["Ligne 3 : « M1 » existe déjà.", "Ligne 5 : « l1 » existe déjà."]
     assert niveaux.importer(ADMIN, apercu) == "2 ligne(s) importée(s)."
-    assert actions(jeu)[-1][:2] == ("import", "niveau")
+    assert actions(jeu)[-1][0] == "import : niveau"
 
 
 def test_specialites(jeu):
@@ -69,7 +69,7 @@ def test_table_non_autorisee():
 def test_point_cle_et_verification(salles, jeu):
     message, cle = salles.creer_point(ADMIN, " pc-a1 ", "Porte principale")
     assert "PC-A1" in message and len(cle) >= 30
-    assert cle not in jeu.execute("SELECT cle_hash FROM point_controle").fetchone()[0]       # jamais la clé en clair
+    assert cle not in jeu.execute("SELECT cleauthentification FROM pointcontrole").fetchone()[0]       # jamais la clé en clair
     assert salles.verifier_point("PC-A1", cle) and not salles.verifier_point("PC-A1", "mauvaise") and not salles.verifier_point("PC-X", cle)
     id_p = salles.lister_points()[0]["id"]
     salles.changer_etat_point(ADMIN, id_p, False)
@@ -81,22 +81,22 @@ def test_point_cle_et_verification(salles, jeu):
         salles.creer_point(ADMIN, "pc-a1")
     with pytest.raises(ErreurMetier, match="sans espace"):
         salles.creer_point(ADMIN, "PC A2")
-    assert [a[0] for a in actions(jeu)] == ["création", "désactivation", "activation", "nouvelle clé"]
+    assert [a[0].split(" : ")[0] for a in actions(jeu)] == ["création", "désactivation", "activation", "nouvelle clé"]
 
 
 def test_salle_avec_points(salles, jeu):
     salles.creer_point(ADMIN, "PC-1")
     salles.creer_point(ADMIN, "PC-2")
     p1, p2 = [p["id"] for p in salles.lister_points()]
-    salles.enregistrer_salle(ADMIN, None, "Amphi A", "Amphithéâtre", [p1, p2])
+    salles.enregistrer_salle(ADMIN, None, "Amphi A", "AMPHITHEATRE", [p1, p2])
     amphi = next(s for s in salles.lister_salles() if s["nom"] == "Amphi A")
-    assert (amphi["type"], amphi["points"], sorted(amphi["points_ids"])) == ("Amphithéâtre", "PC-1, PC-2", sorted([p1, p2]))
+    assert (amphi["type_libelle"], amphi["points"], sorted(amphi["points_ids"])) == ("Amphithéâtre", "PC-1, PC-2", sorted([p1, p2]))
     with pytest.raises(ErreurMetier, match="« PC-1 » est déjà associé à une autre salle"):
         salles.enregistrer_salle(ADMIN, 1, "M1", "TD", [p1])                  # UC24 A3
     assert salles.points_disponibles(1) == [] and len(salles.points_disponibles(amphi["id"])) == 2
     with pytest.raises(ErreurMetier, match="associé à une salle"):
         salles.supprimer_point(ADMIN, p1, "PC-1")                          # UC25 A3
-    salles.enregistrer_salle(ADMIN, amphi["id"], "Amphi A", "Amphithéâtre", [p2])   # retirer PC-1
+    salles.enregistrer_salle(ADMIN, amphi["id"], "Amphi A", "AMPHITHEATRE", [p2])   # retirer PC-1
     salles.supprimer_point(ADMIN, p1, "PC-1")
     with pytest.raises(ErreurMetier, match="déjà utilisé"):
         salles.enregistrer_salle(ADMIN, None, "amphi a", "TD", [])
@@ -106,16 +106,22 @@ def test_salle_avec_points(salles, jeu):
         salles.enregistrer_salle(ADMIN, None, "", "", [])
     salles.supprimer_salle(ADMIN, amphi["id"], "Amphi A")
     assert salles.lister_points()[0]["salle"] == "—"                     # point libéré
-    assert "Amphi A (Amphithéâtre) ; points : PC-1, PC-2" in [a[2] for a in actions(jeu)]
+    assert "Amphi A (AMPHITHEATRE) ; points : PC-1, PC-2" in [a[1] for a in actions(jeu)]
 
 
 def test_salle_utilisee_dans_l_emploi_du_temps(salles):
-    with pytest.raises(ErreurMetier, match=r"1 séance\(s\) : Lundi 08:00-09:30 Algo \(M1_ISI\)"):
+    with pytest.raises(ErreurMetier, match=r"1 séance\(s\) : 04/01/2027 08:00-09:30 Algo \(M1_ISI\)"):
         salles.supprimer_salle(ADMIN, 1, "M1")                             # UC24 A2
 
 
-def test_salle_migree_sans_type(salles):
-    assert salles.lister_salles()[0]["type"] == "Non renseigné"
+def test_salle_ou_point_deja_au_journal_non_supprimable(salles, jeu):
+    """Le journal des accès est immuable et désigne la salle et le point : message clair au lieu d'une erreur SQL."""
+    jeu.executescript("""INSERT INTO salle VALUES (2,'S2','TP'); INSERT INTO pointcontrole VALUES (7,'PC-7',NULL,'ACTIF','x',NULL);
+        INSERT INTO tentativeacces(uid,dateheure,decision,motif,idsalle,idpoint) VALUES ('A','2027-01-04 08:00:00','REFUSE','CARTE_INVALIDE',2,7);""")
+    with pytest.raises(ErreurMetier, match="journal des accès"):
+        salles.supprimer_salle(ADMIN, 2, "S2")
+    with pytest.raises(ErreurMetier, match="Désactivez-le"):
+        salles.supprimer_point(ADMIN, 7, "PC-7")
 
 
 # ---------- écrans ------------------------------------------------------------------------------

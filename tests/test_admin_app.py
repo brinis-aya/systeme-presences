@@ -6,6 +6,7 @@ from app_admin.main import DUREE_INACTIVITE_S, MSG_EXPIREE, Application
 from app_admin.navigation import SECTIONS, sections_pour
 from commun.models.compte import CompteAdministrateur
 from commun.utils.navigation import valider_sections
+from tests.outils_admin import ADMIN, chemin_de
 from tests.outils_ui import FaussePage, texte_bandeau
 
 COMPTE = CompteAdministrateur(1, "admin")
@@ -33,7 +34,14 @@ def test_changer_de_section_compte_comme_activite(monkeypatch):
     assert sections["salles"].fabrique(FaussePage(), lambda c: None).value == "admin" and touches == [1]
 
 
-def test_session_puis_expiration():
+def test_tous_les_ecrans_s_ouvrent(jeu, monkeypatch):
+    monkeypatch.setenv("PRESENCES_DB", chemin_de(jeu))
+    for s in sections_pour(ContexteAdmin(ADMIN)):
+        assert s.fabrique(FaussePage(), lambda c: None) is not None, s.cle
+
+
+def test_session_puis_expiration(jeu, monkeypatch):
+    monkeypatch.setenv("PRESENCES_DB", chemin_de(jeu))
     page, h = FaussePage(), Horloge()
     app = Application(page, horloge=h)
     app.demarrer()

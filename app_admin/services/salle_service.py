@@ -6,10 +6,9 @@ import hmac
 import secrets
 
 from commun.models.compte import CompteAdministrateur
+from commun.models.libelles import TYPES_SALLE
 from commun.repositories.salle_repository import SalleRepository
-from app_admin.services.communs import ErreurMetier, obligatoire
-
-TYPES_SALLE = ("Amphithéâtre", "TD", "TP")
+from app_admin.services.communs import ErreurMetier, date_fr, obligatoire
 
 
 def hacher_cle(cle: str) -> str:
@@ -23,7 +22,7 @@ class SalleService:
 
     # ---------- salles ------------------------------------------------------------------------------
     def lister_salles(self, texte: str = "") -> list[dict]:
-        return [dict(r) | {"type": r["type"] or "Non renseigné", "points": r["points"] or "—",
+        return [dict(r) | {"type_libelle": TYPES_SALLE[r["type"]], "points": r["points"] or "—",
                            "points_ids": [int(i) for i in (r["points_ids"] or "").split(",") if i]}
                 for r in self._repo.lister_salles(texte.strip())]
 
@@ -52,10 +51,14 @@ class SalleService:
     def supprimer_salle(self, acteur: CompteAdministrateur, id_salle: int, nom: str) -> str:
         seances = self._repo.seances_de_la_salle(id_salle)
         if seances:
-            detail = "; ".join(f"{s['jour']} {s['heure_debut']}-{s['heure_fin']} {s['matiere']} ({s['groupe']})" for s in seances[:5])
+            detail = "; ".join(f"{date_fr(s['date'])} {s['heure_debut']}-{s['heure_fin']} {s['matiere']} ({s['groupe']})" for s in seances[:5])
             plus = f" et {len(seances) - 5} autre(s)" if len(seances) > 5 else ""
             raise ErreurMetier(f"Suppression impossible : la salle « {nom} » est utilisée dans l'emploi du temps "
                                f"({len(seances)} séance(s) : {detail}{plus}). Le responsable doit d'abord déplacer ces séances.")
+        passages = self._repo.passages(salle=id_salle)
+        if passages:
+            raise ErreurMetier(f"Suppression impossible : la salle « {nom} » figure dans le journal des accès ({passages} passage(s)), "
+                               "qui ne peut pas être modifié. Renommez-la si elle change d'usage.")
         self._repo.supprimer_salle(acteur, id_salle)
         return f"Salle « {nom} » supprimée."
 
@@ -99,6 +102,10 @@ class SalleService:
         if p is not None and p["salle_id"] is not None:
             raise ErreurMetier(f"Suppression impossible : le point « {identifiant} » est associé à une salle. "
                                "Retirez-le d'abord de la salle (page Salles).")
+        passages = self._repo.passages(point=id_point)
+        if passages:
+            raise ErreurMetier(f"Suppression impossible : le point « {identifiant} » figure dans le journal des accès ({passages} passage(s)), "
+                               "qui ne peut pas être modifié. Désactivez-le.")
         self._repo.supprimer_point(acteur, id_point)
         return f"Point de contrôle « {identifiant} » supprimé."
 

@@ -12,16 +12,14 @@ def liste_agents(page, ctx: ContexteAdmin, service: AgentService | None = None) 
     s, a = service or AgentService(), ctx.compte
     return EcranListe(page, ctx, ConfigListe(
         nom="Agents de service",
-        colonnes=(Colonne("nom", "Nom"), Colonne("prenom", "Prénom"), Colonne("telephone", "Téléphone"), Colonne("fonction", "Fonction"),
-                  Colonne("badge", "Badge")),
+        colonnes=(Colonne("nom", "Nom"), Colonne("prenom", "Prénom"), Colonne("telephone", "Téléphone"), Colonne("badge", "Badge")),
         charger=lambda f: s.lister_agents(f["texte"]),
-        champs=(Champ("nom", "Nom"), Champ("prenom", "Prénom"), Champ("telephone", "Téléphone", facultatif=True),
-                Champ("fonction", "Fonction", aide="ménage, maintenance...", facultatif=True)),
+        champs=(Champ("nom", "Nom"), Champ("prenom", "Prénom"), Champ("telephone", "Téléphone", facultatif=True)),
         creer=lambda v: s.enregistrer_agent(a, None, v),
         modifier=lambda l, v: s.enregistrer_agent(a, l["id"], v),
         supprimer=lambda l: s.supprimer_agent(a, l["id"], f"{l['prenom']} {l['nom']}"),
-        confirmation_suppression=lambda l: f"Supprimer l'agent {l['prenom']} {l['nom']} ? Son badge sera supprimé ; ses passages restent dans le journal.",
-        importer=ConfigImport(s.analyser_import, lambda ap: s.importer(a, ap), "nom, prenom, telephone, fonction, uid (facultatif)"),
+        confirmation_suppression=lambda l: f"Supprimer l'agent {l['prenom']} {l['nom']} ? Son badge sera désactivé ; ses passages restent dans le journal.",
+        importer=ConfigImport(s.analyser_import, lambda ap: s.importer(a, ap), "nom, prenom, telephone (facultatif), uid (facultatif)"),
         libelle_ajout="Ajouter un agent", vide="Aucun agent de service",
         titre_formulaire=lambda l: "Modifier l'agent" if l else "Ajouter un agent",
     ))
@@ -39,9 +37,9 @@ def liste_badges(page, ctx: ContexteAdmin, service: AgentService | None = None) 
         champs=(Champ("uid", "UID du badge", aide="Saisissez l'UID ou présentez le badge au lecteur USB"),),
         modifier=lambda l, v: s.associer(a, l["type"], l["id"], l["personne"], v["uid"]),
         actions=(Action("Désactiver (badge perdu)", ft.Icons.CREDIT_CARD_OFF_OUTLINED,
-                        lambda l: s.declarer_perdu(a, l["type"], l["id"], l["personne"]), visible=lambda l: l["actif"],
+                        lambda l: s.declarer_perdu(a, l["id"], l["personne"]), visible=lambda l: l["actif"],
                         confirmation=lambda l: f"Désactiver le badge {l['badge']} de {l['personne']} ? Il sera refusé immédiatement "
-                                               "par tous les points de contrôle et ne pourra plus être réattribué."),),
+                                               "par tous les points de contrôle. Il ne pourra être réactivé que pour cette même personne."),),
         recherche="Nom, matricule, UID...", vide="Aucune personne",
         libelle_modifier="Associer un badge", icone_modifier=ft.Icons.CONTACTLESS_OUTLINED,
         titre_formulaire=lambda l: f"Associer un badge — {l['personne']}" + (" (remplace le badge actif)" if l and l["actif"] else ""),

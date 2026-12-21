@@ -29,7 +29,7 @@ class AgentService:
 
     # ---------- agents (UC21) --------------------------------------------------------------------------
     def lister_agents(self, texte: str = "") -> list[dict]:
-        return [dict(r) | {"badge": r["badge"] or "—", "telephone": r["telephone"] or "", "fonction": r["fonction"] or ""}
+        return [dict(r) | {"badge": r["badge"] or "—", "telephone": r["telephone"] or ""}
                 for r in self._repo.lister_agents(texte.strip())]
 
     def _valider_agent(self, valeurs: dict, id_: int | None = None) -> dict:
@@ -52,10 +52,10 @@ class AgentService:
         return f"Agent {libelle} supprimé. Ses passages restent dans le journal des accès."
 
     def analyser_import(self, lignes: list[dict]) -> Apercu:
-        """Colonnes : nom, prenom (obligatoires), telephone, fonction, uid (facultatives). Doublon = même nom, prénom et téléphone."""
+        """Colonnes : nom, prenom (obligatoires), telephone, uid (facultatives). Doublon = même nom, prénom et téléphone."""
         apercu, vus, uids = Apercu(), set(), set()
         for n, brut in enumerate(lignes, start=2):
-            v = {k: (brut.get(k) or "").strip() for k in ("nom", "prenom", "telephone", "fonction")}
+            v = {k: (brut.get(k) or "").strip() for k in ("nom", "prenom", "telephone")}
             v["uid"] = normaliser_uid(brut.get("uid") or brut.get("badge"))
             cle = (v["nom"].lower(), v["prenom"].lower(), v["telephone"])
             if cle in vus:
@@ -68,8 +68,8 @@ class AgentService:
                 self._valider_agent(v)
                 if v["uid"]:
                     v["uid"] = verifier_uid(v["uid"])
-                    if v["uid"] in uids or self._repo.uid_actif(v["uid"]) or self._repo.uid_declare_perdu(v["uid"]):
-                        raise ErreurMetier(f"UID {v['uid']} déjà utilisé ou déclaré perdu.")
+                    if v["uid"] in uids or self._repo.badge(v["uid"]):
+                        raise ErreurMetier(f"UID {v['uid']} déjà attribué à une autre personne.")
                     uids.add(v["uid"])
             except ErreurMetier as e:
                 apercu.erreurs.append(f"Ligne {n} : {e}")
@@ -90,26 +90,25 @@ class AgentService:
                 for r in self._repo.personnes(texte.strip(), type_, etat)]
 
     def associer(self, acteur: CompteAdministrateur, type_: str, id_: int, libelle: str, uid: str) -> str:
-        """Associe (ou remplace) le badge actif de la personne. RG-01 : un UID actif = une seule personne."""
+        """Associe (ou remplace) le badge actif. Un UID appartient pour toujours à la même personne (badge.uid unique) ; un ancien
+        badge n'est réactivable que pour elle, si elle n'a aucun autre badge actif (conflit 10)."""
         if type_ not in TYPES:
             raise ErreurMetier("Type de personne inconnu.")
         if not (uid or "").strip():
             raise ErreurMetier("Saisissez l'UID du badge (ou présentez-le au lecteur).")
         uid = verifier_uid(uid)
-        porteur = self._repo.porteur_du_uid(uid)
-        if porteur is not None:
-            if (porteur["type"], porteur["id"]) == (type_, id_):
-                raise ErreurMetier(f"Ce badge est déjà le badge actif de {libelle}.")
-            raise ErreurMetier(f"UID {uid} déjà associé à {porteur['personne']} ({TYPES[porteur['type']].lower()}) : association refusée.")
-        if self._repo.uid_actif(uid):
-            raise ErreurMetier(f"UID {uid} déjà associé à une autre personne : association refusée.")
-        if self._repo.uid_declare_perdu(uid):
-            raise ErreurMetier(f"Le badge {uid} a été déclaré perdu : il ne peut pas être réattribué. Utilisez un nouveau badge.")
+        badge = self._repo.badge(uid)
+        if badge is not None and badge["id"] != id_:
+            raise ErreurMetier(f"UID {uid} déjà associé à {badge['personne']} : association refusée, même s'il est désactivé.")
+        if badge is not None and badge["actif"]:
+            raise ErreurMetier(f"Ce badge est déjà le badge actif de {libelle}.")
+        if badge is not None and (actuel := self._repo.badge_actif(id_)):
+            raise ErreurMetier(f"{uid} est un ancien badge de {libelle}, qui a déjà le badge actif {actuel} : désactivez d'abord celui-ci.")
         self._repo.associer(acteur, type_, id_, uid, libelle)
         return f"Badge {uid} associé à {libelle} et activé."
 
-    def declarer_perdu(self, acteur: CompteAdministrateur, type_: str, id_: int, libelle: str) -> str:
-        uid = self._repo.desactiver(acteur, type_, id_, libelle, "perdu")
+    def declarer_perdu(self, acteur: CompteAdministrateur, id_: int, libelle: str) -> str:
+        uid = self._repo.desactiver(acteur, id_, libelle, "perdu")
         if uid is None:
             raise ErreurMetier(f"{libelle} n'a pas de badge actif.")
         return (f"Badge {uid} désactivé : il sera refusé par tous les points de contrôle (« Carte désactivée »). "

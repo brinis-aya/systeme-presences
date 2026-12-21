@@ -14,7 +14,7 @@ from commun.database.connexion import chemin_base
 SCHEMA = Path(__file__).with_name("schema.sql")
 
 
-def creer_base(chemin: str | Path | None = None, *, force: bool = False) -> Path:
+def creer_base(chemin: str | Path | None = None, *, force: bool = False, schema: Path = SCHEMA) -> Path:
     cible = Path(chemin) if chemin else chemin_base()
     if cible.exists():
         if not force:
@@ -25,7 +25,7 @@ def creer_base(chemin: str | Path | None = None, *, force: bool = False) -> Path
 
     connexion = sqlite3.connect(cible)
     try:
-        connexion.executescript(SCHEMA.read_text(encoding="utf-8"))
+        connexion.executescript("BEGIN;\n" + schema.read_text(encoding="utf-8") + "\nCOMMIT;")     # tout ou rien
         mode = connexion.execute("PRAGMA journal_mode = WAL").fetchone()[0]
         if mode.lower() != "wal":
             raise RuntimeError(f"Mode WAL non activé (mode obtenu : {mode}).")

@@ -31,3 +31,22 @@ def connecter(chemin: str | os.PathLike | None = None) -> sqlite3.Connection:
     connexion.execute("PRAGMA foreign_keys = ON")
     connexion.execute("PRAGMA busy_timeout = 5000")
     return connexion
+
+
+def est_ancien_format(connexion: sqlite3.Connection) -> bool:
+    """Base d'avant le schéma « personne / utilisateur » (tables responsable, rapport... sans table personne)."""
+    tables = {r[0] for r in connexion.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return "personne" not in tables and "etudiant" in tables
+
+
+def exiger_format_courant() -> None:
+    """Au lancement d'une application : arrêt avec la commande à taper si la base n'a pas été convertie."""
+    if not chemin_base().exists():
+        return                                    # l'application affiche déjà « base introuvable »
+    connexion = connecter()
+    try:
+        if est_ancien_format(connexion):
+            raise SystemExit(f"La base {chemin_base()} est à l'ancien format. Convertissez-la (une sauvegarde est faite d'abord) :\n"
+                             "  python -m commun.database.mise_a_jour")
+    finally:
+        connexion.close()

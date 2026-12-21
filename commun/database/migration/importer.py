@@ -1,4 +1,5 @@
-"""Import d'un export OrientDB propre (voir lecture_export) vers la base SQLite partagée.
+"""Import d'un export OrientDB propre (voir lecture_export) vers une base SQLite à l'ancien format (schema_v1.sql).
+La convertir ensuite au schéma courant : python -m commun.database.mise_a_jour
 
 Principes :
  - une seule transaction : tout ou rien ;
@@ -14,13 +15,14 @@ import re
 import sqlite3
 from pathlib import Path
 
-from commun.database.connexion import connecter
+from commun.database.connexion import connecter, est_ancien_format
 from commun.database.init_db import creer_base
 from commun.database.migration.journal import Journal
 from commun.utils.securite import (
     encapsuler_sha256_herite, est_sha256_herite, hacher_mot_de_passe,
 )
 
+SCHEMA_V1 = Path(__file__).with_name("schema_v1.sql")
 JOURS = {j.lower(): j for j in ("Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Samedi")}
 RE_HEURE = re.compile(r"^(\d{1,2}):(\d{2})$")
 TABLES = ["type_seance", "niveau", "specialite", "matiere", "salle", "responsable", "enseignant",
@@ -227,11 +229,11 @@ def importer(export_json: str | Path, chemin_base: str | Path | None = None, *, 
     journal = Journal(source={k: len(v) for k, v in classes.items()})
 
     cx = connecter(chemin_base)
-    if not _tbd(cx):
+    if not est_ancien_format(cx) or not _tbd(cx):
         cx.close()
         if not force:
-            raise RuntimeError("La base n'est pas vide : import refusé (utilisez --force pour la recréer d'abord).")
-        creer_base(chemin_base, force=True)
+            raise RuntimeError("La base n'est pas une base vide à l'ancien format : import refusé (--force la recrée et EFFACE son contenu).")
+        creer_base(chemin_base, force=True, schema=SCHEMA_V1)
         cx = connecter(chemin_base)
     cx.isolation_level = None     # transaction gérée explicitement
     imp = Importeur(cx, classes, journal)

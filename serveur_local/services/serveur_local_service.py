@@ -1,6 +1,8 @@
 """Serveur local : décision d'accès au badgeage et calcul des présences (EF-01 à EF-17, RG-01 à RG-10, UC06, UC08).
 
 L'horloge est passée en paramètre (`instant`) : le simulateur fait avancer le temps, le futur serveur réel passera datetime.now().
+Le journal `tentativeacces` contient les tentatives d'entrée (EF-08) ; une sortie est écrite dans `presence.heuresortie`, car la
+table n'a pas de colonne pour distinguer une entrée d'une sortie.
 """
 from __future__ import annotations
 
@@ -8,13 +10,13 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
 from app_admin.services.agent_service import normaliser_uid
-from app_responsable.services.tableau_de_bord_service import jour_de
+from commun.models.libelles import MOTIFS_REFUS, STATUTS
 from commun.repositories.serveur_local_repository import ServeurLocalRepository
 
 
 @dataclass(frozen=True)
 class Seuils:
-    """Seuils paramétrables (en minutes). shortcut: valeurs par défaut du cahier ; à lire en base quand le responsable pourra les régler."""
+    """Seuils en minutes : valeurs du cahier, utilisées tant que le responsable n'a rien réglé dans la table `seuil`."""
     retard: int = 15                 # EF-10 : au-delà, « En retard »
     avance_enseignant: int = 15      # EF-03 : l'enseignant entre 15 min avant le début
     enseignant_absent: int = 30      # EF-16
@@ -30,11 +32,10 @@ class Decision:
     porte_ouverte: bool = False
     led: str = "rouge"               # vert, rouge, orange (porte ouverte avec avertissement)
     personne: str = ""
-    statut: str = ""                 # present, en_retard (entrée d'un étudiant)
+    statut: str = ""                 # PRESENT, EN_RETARD (entrée d'un étudiant)
 
 
 REFUS_POINT = "Point de contrôle inconnu ou désactivé"
-STATUTS = {"present": "Présent", "en_retard": "En retard", "absent": "Absent", "sortie_non_badgee": "Sortie non badgée"}
 
 
 def _a(date: str, heure: str) -> datetime:
@@ -51,9 +52,13 @@ def duree(debut: str, fin: str) -> str:
 
 
 class ServeurLocal:
-    def __init__(self, repository: ServeurLocalRepository | None = None, seuils: Seuils = Seuils()):
+    def __init__(self, repository: ServeurLocalRepository | None = None):
         self._repo = repository or ServeurLocalRepository()
-        self.seuils = seuils
+
+    @property
+    def seuils(self) -> Seuils:
+        s = self._repo.seuils()
+        return Seuils(s["retard"], s["delaientreeenseignant"], s["absenceenseignant"], s["sallesansetudiant"], s["sortienonbadgee"]) if s else Seuils()
 
     # ---------- badgeage ------------------------------------------------------------------------------
     def badger(self, point_id: int, uid: str, sens: str, instant: datetime) -> Decision:
@@ -62,102 +67,87 @@ class ServeurLocal:
             return Decision("Accès refusé", REFUS_POINT, porte_ouverte=sens == "sortie")   # ES-06 : requête rejetée, rien n'est journalisé
         self.traiter_echeances(instant)
         uid = normaliser_uid(uid)
-        porteur = self._repo.porteur(uid) if uid else None
-        journal = {"horodatage": _texte(instant), "uid": uid or "?", "type_personne": None, "personne_id": None, "personne": None,
-                   "salle_id": point["salle_id"], "salle": point["salle"], "point_controle_id": point["id"], "sens": sens}
-        if porteur is None:
-            motif = "Carte désactivée" if uid and self._repo.uid_connu(uid) else "Carte invalide"
-            self._repo.enregistrer_passage(journal | {"decision": "refuse", "motif": motif})
+        badge = self._repo.badge(uid) if uid else None
+        tentative = {"uid": uid or "?", "dateheure": _texte(instant), "idbadge": badge["idbadge"] if badge else None,
+                     "idsalle": point["salle_id"], "idpoint": point["id"], "idseance": None, "decision": "AUTORISE", "motif": None}
+        if badge is None or badge["id"] is None:
+            motif = "CARTE_DESACTIVEE" if badge else "CARTE_INVALIDE"
             if sens == "sortie":       # EO-01 : la porte s'ouvre toujours de l'intérieur
-                return Decision("Sortie", motif, porte_ouverte=True, led="orange")
-            return Decision("Accès refusé", motif)
-        journal |= {"type_personne": porteur["type"], "personne_id": porteur["id"], "personne": porteur["personne"]}
+                return Decision("Sortie", MOTIFS_REFUS[motif], porte_ouverte=True, led="orange")
+            return self._refuser(tentative, "", motif)
         if sens == "sortie":
-            return self._sortie(point, porteur, journal, instant)
+            return self._sortie(point, badge, instant)
         return {"agent": self._entree_agent, "enseignant": self._entree_enseignant,
-                "etudiant": self._entree_etudiant}[porteur["type"]](point, porteur, journal, instant)
+                "etudiant": self._entree_etudiant}[badge["type"]](point, badge, tentative, instant)
 
-    def _refuser(self, journal: dict, porteur, motif: str) -> Decision:
-        self._repo.enregistrer_passage(journal | {"decision": "refuse", "motif": motif})
-        return Decision("Accès refusé", motif, personne=porteur["personne"])
+    def _refuser(self, tentative: dict, personne: str, motif: str) -> Decision:
+        self._repo.enregistrer_tentative(tentative | {"decision": "REFUSE", "motif": motif})
+        return Decision("Accès refusé", MOTIFS_REFUS[motif], personne=personne)
 
-    def _entree_agent(self, point, porteur, journal: dict, instant: datetime) -> Decision:
-        self._repo.enregistrer_passage(journal | {"decision": "autorise", "motif": "Agent de service"})       # EF-05
-        return Decision("Accès autorisé", "Agent de service", True, "vert", porteur["personne"])
+    def _seance_ouverte_a(self, instant: datetime, **filtres) -> dict | None:
+        """Séance du jour dont la fenêtre d'accès (un peu avant le début, jusqu'à la fin) contient l'instant."""
+        avance = timedelta(minutes=self.seuils.avance_enseignant)
+        return next((s for s in self._repo.seances_du_jour(instant.date().isoformat(), **filtres)
+                     if _a(s["date"], s["heure_debut"]) - avance <= instant < _a(s["date"], s["heure_fin"])), None)
 
-    def _entree_enseignant(self, point, porteur, journal: dict, instant: datetime) -> Decision:
-        date = instant.date().isoformat()
-        seance = next((s for s in self._repo.seances_du_jour(jour_de(instant), salle_id=point["salle_id"], enseignant_id=porteur["id"])
-                       if _a(date, s["heure_debut"]) - timedelta(minutes=self.seuils.avance_enseignant) <= instant < _a(date, s["heure_fin"])),
-                      None)
+    def _entree_agent(self, point, badge, tentative: dict, instant: datetime) -> Decision:
+        self._repo.enregistrer_tentative(tentative)                                                          # EF-05
+        return Decision("Accès autorisé", "Agent de service", True, "vert", badge["personne"])
+
+    def _entree_enseignant(self, point, badge, tentative: dict, instant: datetime) -> Decision:
+        seance = self._seance_ouverte_a(instant, salle_id=point["salle_id"], enseignant_id=badge["id"])
         if seance is None:
-            return self._refuser(journal, porteur, "Cours non programmé")                                   # EF-03
-        self._repo.enregistrer_passage(journal | {"decision": "autorise", "motif": seance["libelle"]},
-                                       arrivee=(seance["id"], date, _texte(instant)))
-        return Decision("Accès autorisé", f"{seance['libelle']} — {seance['groupe']}", True, "vert", porteur["personne"])
+            return self._refuser(tentative, badge["personne"], "COURS_NON_PROGRAMME")                      # EF-03
+        self._repo.enregistrer_tentative(tentative | {"idseance": seance["id"]}, arrivee=True)
+        return Decision("Accès autorisé", f"{seance['libelle']} — {seance['groupe']}", True, "vert", badge["personne"])
 
-    def _entree_etudiant(self, point, porteur, journal: dict, instant: datetime) -> Decision:
-        date = instant.date().isoformat()
-        seances = [s for s in self._repo.seances_du_jour(jour_de(instant), salle_id=point["salle_id"], etudiant_id=porteur["id"])
-                   if _a(date, s["heure_debut"]) - timedelta(minutes=self.seuils.avance_enseignant) <= instant < _a(date, s["heure_fin"])]
-        if not seances:
-            return self._refuser(journal, porteur, "Cours non programmé")                                   # EF-04
-        seance = seances[0]
-        jour = self._repo.seance_jour(seance["id"], date)
-        if jour is None or jour["enseignant_arrive_le"] is None:
-            return self._refuser(journal, porteur, "Enseignant non arrivé")                                 # RG-03
-        deja = self._repo.pointage(seance["id"], date, porteur["id"])
+    def _entree_etudiant(self, point, badge, tentative: dict, instant: datetime) -> Decision:
+        seance = self._seance_ouverte_a(instant, salle_id=point["salle_id"], etudiant_id=badge["id"])
+        if seance is None:
+            return self._refuser(tentative, badge["personne"], "COURS_NON_PROGRAMME")                      # EF-04
+        tentative |= {"idseance": seance["id"]}
+        if seance["arrivee"] is None:
+            return self._refuser(tentative, badge["personne"], "ENSEIGNANT_NON_ARRIVE")                    # RG-03
+        deja = self._repo.presence(seance["id"], badge["id"])
         if deja is not None:                                                                                  # EF-13 : pas de doublon
-            self._repo.enregistrer_passage(journal | {"decision": "autorise", "motif": "Présence déjà enregistrée"})
-            return Decision("Accès autorisé", "Présence déjà enregistrée", True, "vert", porteur["personne"], deja["statut"])
-        limite = _a(date, seance["heure_debut"]) + timedelta(minutes=self.seuils.retard)
-        statut = "present" if instant <= limite else "en_retard"                                             # EF-10, EF-11
-        self._repo.enregistrer_passage(journal | {"decision": "autorise", "motif": STATUTS[statut]},
-                                       entree=(seance["id"], date, porteur["id"], _texte(instant), statut))
-        return Decision("Accès autorisé", STATUTS[statut], True, "vert", porteur["personne"], statut)
+            self._repo.enregistrer_tentative(tentative)
+            return Decision("Accès autorisé", "Présence déjà enregistrée", True, "vert", badge["personne"], deja["statut"])
+        limite = _a(seance["date"], seance["heure_debut"]) + timedelta(minutes=self.seuils.retard)
+        statut = "PRESENT" if instant <= limite else "EN_RETARD"                                             # EF-10, EF-11
+        self._repo.enregistrer_tentative(tentative, entree=(badge["id"], statut))
+        return Decision("Accès autorisé", STATUTS[statut], True, "vert", badge["personne"], statut)
 
-    def _sortie(self, point, porteur, journal: dict, instant: datetime) -> Decision:
-        if porteur["type"] != "etudiant":
-            self._repo.enregistrer_passage(journal | {"decision": "autorise", "motif": "Sortie"})
-            return Decision("Sortie enregistrée", "", True, "vert", porteur["personne"])
-        p = self._repo.derniere_entree(porteur["id"], instant.date().isoformat(), point["salle_id"])
-        if p is None:                                                                                         # UC06 A5
-            motif = "Aucune entrée enregistrée"
-        elif p["sortie"] is not None:                                                                         # UC06 A6
-            motif = "Sortie déjà enregistrée"
-        else:
-            self._repo.enregistrer_passage(journal | {"decision": "autorise", "motif": "Sortie"},
-                                           sortie=(p["seance_id"], p["date_seance"], porteur["id"], _texte(instant)))
-            return Decision("Sortie enregistrée", f"Durée de présence : {duree(p['entree'], _texte(instant))}", True, "vert",
-                            porteur["personne"])
-        self._repo.enregistrer_passage(journal | {"decision": "autorise", "motif": motif})
-        return Decision("Sortie", motif, True, "orange", porteur["personne"])                                # EO-01
+    def _sortie(self, point, badge, instant: datetime) -> Decision:
+        if badge["type"] != "etudiant":
+            return Decision("Sortie", "", True, "vert", badge["personne"])
+        p = self._repo.derniere_entree(badge["id"], instant.date().isoformat(), point["salle_id"])
+        if p is None or p["heuresortie"] is not None:                                                         # UC06 A5, A6 ; EO-01
+            return Decision("Sortie", "Sortie déjà enregistrée" if p else "Aucune entrée enregistrée", True, "orange", badge["personne"])
+        self._repo.enregistrer_sortie(p, _texte(instant))
+        return Decision("Sortie enregistrée", f"Durée de présence : {duree(p['heureentree'], _texte(instant))}", True, "vert", badge["personne"])
 
     # ---------- échéances : à appeler à chaque tic d'horloge (idempotent) -------------------------------
     def traiter_echeances(self, instant: datetime) -> None:
         """shortcut: ne traite que la date de `instant` ; un serveur arrêté plusieurs jours devra rattraper les jours manqués."""
-        date, maintenant = instant.date().isoformat(), _texte(instant)
-        for s in self._repo.seances_du_jour(jour_de(instant)):
-            debut, fin = _a(date, s["heure_debut"]), _a(date, s["heure_fin"])
-            jour = self._repo.seance_jour(s["id"], date)
-            arrivee = jour["enseignant_arrive_le"] if jour else None
-            libelle = f"{s['libelle']} du {date} {s['heure_debut']}-{s['heure_fin']} ({s['groupe']}, salle {s['salle']})"
-            if arrivee is None:
-                if instant >= debut + timedelta(minutes=self.seuils.enseignant_absent) and (jour is None or jour["etat"] == "normale"):
-                    self._repo.marquer_enseignant_absent(                                                     # EF-16
-                        s["id"], date, maintenant, f"Enseignant absent : {s['enseignant']} n'a pas badgé — {libelle}.")
+        maintenant, seuils = _texte(instant), self.seuils
+        for s in self._repo.seances_du_jour(instant.date().isoformat()):
+            debut, fin = _a(s["date"], s["heure_debut"]), _a(s["date"], s["heure_fin"])
+            libelle = f"{s['libelle']} du {s['date']} {s['heure_debut']}-{s['heure_fin']} ({s['groupe']}, salle {s['salle']})"
+            if s["arrivee"] is None:
+                if s["etat"] == "PLANIFIEE" and instant >= debut + timedelta(minutes=seuils.enseignant_absent):  # EF-16
+                    self._repo.marquer_enseignant_absent(
+                        s["id"], maintenant, f"Enseignant absent : {s['enseignant']} n'a pas badgé — {libelle}.")
                 continue                  # séance non tenue : pas d'absences ni de PV pour les étudiants
-            limite_vide = datetime.fromisoformat(arrivee) + timedelta(minutes=self.seuils.salle_vide)
-            if instant >= limite_vide and self._repo.entrees_avant(s["id"], date, _texte(limite_vide)) == 0:  # EF-17
-                self._repo.creer_pv({"horodatage": maintenant, "seance_id": s["id"], "date_seance": date,
-                                     "seance": f"{s['libelle']}, {s['jour']} {s['heure_debut']}-{s['heure_fin']}",
-                                     "enseignant": s["enseignant"], "groupe": s["groupe"], "salle": s["salle"],
-                                     "enseignant_arrive_le": arrivee, "effectif": self._repo.effectif(s["liste_id"])},
-                                    f"PV d'absence collective : aucun étudiant présent 15 min après l'arrivée de l'enseignant — {libelle}.")
-            if instant >= fin:
-                self._repo.marquer_absents(s["id"], date, s["liste_id"])                                       # EF-12
-            if instant >= fin + timedelta(minutes=self.seuils.sortie):
-                self._repo.marquer_sorties_non_badgees(s["id"], date)                                          # EF-15
+            limite_vide = _a(s["date"], s["arrivee"]) + timedelta(minutes=seuils.salle_vide)
+            if instant >= limite_vide and self._repo.entrees_avant(s["id"], _texte(limite_vide)) == 0:            # EF-17
+                self._repo.creer_pv(
+                    s["id"], maintenant,
+                    f"{libelle}. Enseignant : {s['enseignant']}, arrivé à {s['arrivee'][:5]}. {self._repo.effectif(s['id'])} étudiant(s) attendu(s), aucun présent.",
+                    f"PV d'absence collective : aucun étudiant présent {seuils.salle_vide} min après l'arrivée de l'enseignant — {libelle}.")
+            if instant >= fin and s["etat"] != "TERMINEE":
+                self._repo.terminer(s["id"])                                                                   # EF-12
+            if instant >= fin + timedelta(minutes=seuils.sortie):
+                self._repo.marquer_sorties_non_badgees(s["id"])                                                # EF-15
 
     # ---------- consultation pour le simulateur ---------------------------------------------------------
     def points(self) -> list[tuple[int, str]]:
@@ -173,20 +163,17 @@ class ServeurLocal:
         point = self._repo.point(point_id)
         if point is None or point["salle_id"] is None:
             return None
-        date = instant.date().isoformat()
-        seances = self._repo.seances_du_jour(jour_de(instant), salle_id=point["salle_id"])
+        seances = self._repo.seances_du_jour(instant.date().isoformat(), salle_id=point["salle_id"])
         if not seances:
             return None
-        s = next((s for s in seances if instant < _a(date, s["heure_fin"]) + timedelta(minutes=self.seuils.sortie)), seances[-1])
-        jour = self._repo.seance_jour(s["id"], date)
+        s = next((s for s in seances if instant < _a(s["date"], s["heure_fin"]) + timedelta(minutes=self.seuils.sortie)), seances[-1])
         return {"libelle": s["libelle"], "horaire": f"{s['heure_debut']} – {s['heure_fin']}", "enseignant": s["enseignant"],
-                "groupe": s["groupe"], "arrivee": (jour["enseignant_arrive_le"] or "")[11:16] if jour else "",
-                "enseignant_absent": bool(jour and jour["etat"] == "enseignant_absent"),
-                "etudiants": [{"etudiant": r["etudiant"], "entree": (r["entree"] or "")[11:16], "sortie": (r["sortie"] or "")[11:16],
-                               "statut": STATUTS.get(r["statut"], "—")} for r in self._repo.pointages(s["id"], date, s["liste_id"])]}
+                "groupe": s["groupe"], "arrivee": (s["arrivee"] or "")[:5], "enseignant_absent": s["etat"] == "ENSEIGNANT_ABSENT",
+                "etudiants": [{"etudiant": r["etudiant"], "entree": (r["heureentree"] or "")[11:16], "sortie": (r["heuresortie"] or "")[11:16],
+                               "statut": STATUTS.get(r["statut"], "—")} for r in self._repo.presences(s["id"])]}
 
-    def passages(self, point_id: int) -> list:
-        return self._repo.passages(point_id)
+    def passages(self, point_id: int) -> list[dict]:
+        return [dict(r) | {"motif": MOTIFS_REFUS.get(r["motif"], "Accès autorisé")} for r in self._repo.passages(point_id)]
 
     def notifications(self) -> list:
         return self._repo.notifications()

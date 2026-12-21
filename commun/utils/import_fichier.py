@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import io
 import unicodedata
+from datetime import datetime, time
 
 from openpyxl import load_workbook
 
@@ -28,6 +29,8 @@ def _cellule(v) -> str:
         return str(int(v))
     if hasattr(v, "strftime") and not hasattr(v, "year"):        # datetime.time (heures saisies dans Excel)
         return v.strftime("%H:%M")
+    if isinstance(v, datetime) and v.time() == time():           # date saisie dans Excel, sans heure
+        return v.date().isoformat()
     return str(v).strip()
 
 

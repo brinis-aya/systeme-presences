@@ -12,6 +12,7 @@ import flet as ft
 from app_responsable.controllers.connexion_controller import ConnexionController
 from app_responsable.views.connexion_view import ConnexionView
 from app_responsable.navigation import SECTIONS
+from commun.database.connexion import exiger_format_courant
 from commun.models.compte import CompteResponsable
 from commun.utils.coque import CoquePrincipale
 from commun.utils.theme import appliquer_theme
@@ -77,6 +78,7 @@ def lancer() -> None:
     p.add_argument("--sans-navigateur", action="store_true", help="ne pas ouvrir le navigateur automatiquement")
     p.add_argument("--sans-cdn", action="store_true", help="servir le moteur de rendu localement (réseau sans accès Internet)")
     a = p.parse_args()
+    exiger_format_courant()
     if a.sans_navigateur:
         os.environ["FLET_FORCE_WEB_SERVER"] = "true"  # sans cela, view=None lance le mode bureau (socket) hors Linux
     ft.run(main, host=a.host, port=a.port, view=None if a.sans_navigateur else ft.AppView.WEB_BROWSER, no_cdn=a.sans_cdn)

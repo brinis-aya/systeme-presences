@@ -1,175 +1,125 @@
 """Accès SQL aux comptes gérés par l'administrateur (UC20) : étudiants, enseignants, responsables.
 
-Suppression : un étudiant ou un enseignant qui a un historique (présences, séances) est archivé
-(etudiant_archive / enseignant_archive) au lieu d'être effacé, car les clés étrangères d'origine sont en
-ON DELETE CASCADE et effaceraient cet historique.
+Suppression (conflit 6) : le compte passe à SUPPRIME et son badge est désactivé ; rien n'est effacé, l'historique reste lisible.
 """
 from __future__ import annotations
 
 import sqlite3
 
 from commun.models.compte import CompteResponsable
-from commun.repositories.base import Depot, maintenant
+from commun.repositories.base import maintenant
+from commun.repositories.compte_repository import CompteRepository, creer_utilisateur
 from commun.repositories.historique_repository import tracer
 
-
-def _desactiver_badges(cx: sqlite3.Connection, colonne: str, id_: int) -> None:
-    cx.execute(f"UPDATE badge SET actif = 0, desactive_le = ?, motif_desactivation = 'compte supprimé' WHERE {colonne} = ? AND actif = 1",
-               (maintenant(), id_))
+_BADGE = "(SELECT uid FROM badge b WHERE b.idpersonne = p.idpersonne AND b.statut = 'ACTIF') AS badge"
 
 
-class UtilisateurRepository(Depot):
-    # ---------- référentiels pour les formulaires ---------------------------------------------------------
+def desactiver_badge(cx: sqlite3.Connection, id_personne: int) -> str | None:
+    """Désactive le badge actif de la personne ; retourne son UID (None s'il n'y en avait pas)."""
+    b = cx.execute("SELECT idbadge, uid FROM badge WHERE idpersonne = ? AND statut = 'ACTIF'", (id_personne,)).fetchone()
+    if b is None:
+        return None
+    cx.execute("UPDATE badge SET statut = 'DESACTIVE', datedesactivation = ? WHERE idbadge = ?", (maintenant()[:10], b["idbadge"]))
+    return b["uid"]
+
+
+class UtilisateurRepository(CompteRepository):
+    # ---------- référentiels pour les filtres et formulaires ------------------------------------------------
     def niveaux(self) -> list[sqlite3.Row]:
-        return self._lire("SELECT id, nom FROM niveau ORDER BY nom")
+        return self._lire("SELECT idniveau AS id, libelle AS nom FROM niveau ORDER BY libelle")
 
     def specialites(self) -> list[sqlite3.Row]:
-        return self._lire("SELECT id, nom FROM specialite ORDER BY nom")
+        return self._lire("SELECT idspecialite AS id, libelle AS nom FROM specialite ORDER BY libelle")
 
     def groupes(self) -> list[sqlite3.Row]:
-        return self._lire("""SELECT l.id, l.nom, l.niveau_id, l.specialite_id, n.nom AS niveau, s.nom AS specialite
-                             FROM liste l JOIN niveau n ON n.id = l.niveau_id JOIN specialite s ON s.id = l.specialite_id ORDER BY l.nom""")
+        return self._lire("""SELECT l.idliste AS id, l.nom, n.libelle AS niveau, s.libelle AS specialite
+                             FROM liste l JOIN niveau n USING(idniveau) JOIN specialite s USING(idspecialite) ORDER BY l.nom""")
+
+    # ---------- écriture commune aux trois rôles ----------------------------------------------------------
+    def _enregistrer(self, cx: sqlite3.Connection, id_: int | None, login: str, v: dict, mot_de_passe_hache: str | None) -> tuple[int, str]:
+        if id_ is None:
+            return creer_utilisateur(cx, login, mot_de_passe_hache, v["nom"], v["prenom"], v["email"]), "création"
+        cx.execute("UPDATE personne SET nom = ?, prenom = ?, email = ? WHERE idpersonne = ?", (v["nom"], v["prenom"], v["email"], id_))
+        cx.execute("UPDATE utilisateur SET login = ? WHERE idpersonne = ?", (login, id_))
+        return id_, "modification"
+
+    def supprimer(self, acteur: CompteResponsable, objet: str, id_: int) -> None:
+        with self._transaction() as cx:
+            cx.execute("UPDATE utilisateur SET statut = 'SUPPRIME' WHERE idpersonne = ?", (id_,))
+            uid = desactiver_badge(cx, id_)
+            tracer(cx, acteur, "suppression", objet, self._libelle(cx, id_) + (f" ; badge {uid} désactivé" if uid else ""))
+
+    def changer_mot_de_passe(self, acteur: CompteResponsable, objet: str, id_: int, mot_de_passe_hache: str) -> None:
+        with self._transaction() as cx:
+            cx.execute("UPDATE utilisateur SET motdepassehash = ?, tentativesechouees = 0, dateblocage = NULL WHERE idpersonne = ?", (mot_de_passe_hache, id_))
+            tracer(cx, acteur, "nouveau mot de passe", objet, self._libelle(cx, id_))
+
+    @staticmethod
+    def _libelle(cx: sqlite3.Connection, id_: int) -> str:
+        r = cx.execute("SELECT u.login, p.prenom, p.nom FROM utilisateur u JOIN personne p USING(idpersonne) WHERE idpersonne = ?", (id_,)).fetchone()
+        return f"{r[0]} – {r[1]} {r[2]}".strip()
 
     # ---------- étudiants ------------------------------------------------------------------------------
     def lister_etudiants(self, texte: str = "", niveau_id: str = "", specialite_id: str = "", groupe_id: str = "") -> list[sqlite3.Row]:
         motif = f"%{texte}%"
         return self._lire(
-            """SELECT e.id, e.matricule, e.nom, e.prenom, e.niveau_id, n.nom AS niveau, e.specialite_id, s.nom AS specialite,
-                      (SELECT group_concat(l.nom, ', ') FROM liste_etudiant le JOIN liste l ON l.id = le.liste_id WHERE le.etudiant_id = e.id) AS groupes,
-                      (SELECT min(liste_id) FROM liste_etudiant le WHERE le.etudiant_id = e.id) AS groupe_id,
-                      (SELECT uid FROM badge b WHERE b.etudiant_id = e.id AND b.actif = 1) AS badge,
-                      EXISTS (SELECT 1 FROM etudiant_compte c WHERE c.etudiant_id = e.id) AS a_compte
-               FROM etudiant_actif e JOIN niveau n ON n.id = e.niveau_id JOIN specialite s ON s.id = e.specialite_id
-               WHERE (e.matricule LIKE ? OR e.nom LIKE ? OR e.prenom LIKE ? OR (e.prenom || ' ' || e.nom) LIKE ?)
-                 AND (? = '' OR e.niveau_id = ?) AND (? = '' OR e.specialite_id = ?)
-                 AND (? = '' OR EXISTS (SELECT 1 FROM liste_etudiant le WHERE le.etudiant_id = e.id AND le.liste_id = ?))
-               ORDER BY e.nom, e.prenom""",
+            f"""SELECT p.idpersonne AS id, e.matricule, p.nom, p.prenom, p.email,
+                       (SELECT group_concat(DISTINCT v.niveau) FROM vueetudiant v WHERE v.idetudiant = p.idpersonne) AS niveau,
+                       (SELECT group_concat(DISTINCT v.specialite) FROM vueetudiant v WHERE v.idetudiant = p.idpersonne) AS specialite,
+                       (SELECT group_concat(nom, ', ') FROM (SELECT l.nom FROM appartenance a JOIN liste l USING(idliste)
+                                                             WHERE a.idetudiant = p.idpersonne ORDER BY l.nom)) AS groupes,
+                       (SELECT min(idliste) FROM appartenance a WHERE a.idetudiant = p.idpersonne) AS groupe_id,
+                       {_BADGE}, instr(u.motdepassehash, '$') > 0 AS a_mot_de_passe
+                FROM etudiant e JOIN personne p USING(idpersonne) JOIN utilisateur u USING(idpersonne)
+                WHERE u.statut = 'ACTIF'
+                  AND (e.matricule LIKE ? OR p.nom LIKE ? OR p.prenom LIKE ? OR (p.prenom || ' ' || p.nom) LIKE ?)
+                  AND EXISTS (SELECT 1 FROM (SELECT 1) LEFT JOIN appartenance a ON a.idetudiant = p.idpersonne LEFT JOIN liste l USING(idliste)
+                              WHERE (? = '' OR l.idniveau = ?) AND (? = '' OR l.idspecialite = ?) AND (? = '' OR l.idliste = ?))
+                ORDER BY p.nom, p.prenom""",
             (motif, motif, motif, motif, niveau_id, niveau_id, specialite_id, specialite_id, groupe_id, groupe_id))
 
-    def etudiant_par_matricule(self, matricule: str, sauf_id: int | None = None) -> sqlite3.Row | None:
-        return self._un("""SELECT e.id, EXISTS (SELECT 1 FROM etudiant_archive a WHERE a.etudiant_id = e.id) AS archive
-                           FROM etudiant e WHERE e.matricule = ? AND e.id IS NOT ?""", (matricule, sauf_id))
-
-    def enregistrer_etudiant(self, acteur: CompteResponsable, id_: int | None, v: dict, groupe_id: int | None,
-                             mot_de_passe_hache: str | None) -> int:
-        """Crée ou modifie ; retire l'étudiant des groupes d'un autre niveau / d'une autre spécialité (RG-12)."""
+    def enregistrer_etudiant(self, acteur: CompteResponsable, id_: int | None, v: dict, groupe_id: int, mot_de_passe_hache: str | None) -> int:
+        """Crée ou modifie ; retire l'étudiant des groupes d'un autre niveau ou d'une autre spécialité (conflit 11)."""
         with self._transaction() as cx:
-            champs = (v["matricule"], v["nom"], v["prenom"], v["niveau_id"], v["specialite_id"])
-            if id_ is None:
-                id_ = cx.execute("INSERT INTO etudiant(matricule, nom, prenom, niveau_id, specialite_id) VALUES (?,?,?,?,?)", champs).lastrowid
-                action = "création"
-            else:
-                cx.execute("UPDATE etudiant SET matricule = ?, nom = ?, prenom = ?, niveau_id = ?, specialite_id = ? WHERE id = ?", (*champs, id_))
-                action = "modification"
-            cx.execute("""DELETE FROM liste_etudiant WHERE etudiant_id = ? AND liste_id IN
-                          (SELECT id FROM liste WHERE niveau_id <> ? OR specialite_id <> ?)""", (id_, v["niveau_id"], v["specialite_id"]))
-            if groupe_id:
-                cx.execute("INSERT OR IGNORE INTO liste_etudiant(liste_id, etudiant_id) VALUES (?, ?)", (groupe_id, id_))
-            if mot_de_passe_hache:
-                cx.execute("INSERT INTO etudiant_compte(etudiant_id, mot_de_passe) VALUES (?, ?) "
-                           "ON CONFLICT(etudiant_id) DO UPDATE SET mot_de_passe = excluded.mot_de_passe", (id_, mot_de_passe_hache))
-            tracer(cx, acteur, action, "étudiant", f"{v['matricule']} – {v['prenom']} {v['nom']}")
+            id_, action = self._enregistrer(cx, id_, v["matricule"], v, mot_de_passe_hache)
+            cx.execute("INSERT INTO etudiant(idpersonne, matricule) VALUES (?, ?) ON CONFLICT(idpersonne) DO UPDATE SET matricule = excluded.matricule",
+                       (id_, v["matricule"]))
+            cx.execute("""DELETE FROM appartenance WHERE idetudiant = ? AND idliste NOT IN (SELECT l.idliste FROM liste l
+                          JOIN liste choisi ON choisi.idniveau = l.idniveau AND choisi.idspecialite = l.idspecialite WHERE choisi.idliste = ?)""", (id_, groupe_id))
+            cx.execute("INSERT OR IGNORE INTO appartenance(idetudiant, idliste) VALUES (?, ?)", (id_, groupe_id))
+            tracer(cx, acteur, action, "étudiant", self._libelle(cx, id_))
             return id_
-
-    def changer_mot_de_passe_etudiant(self, acteur: CompteResponsable, id_: int, mot_de_passe_hache: str) -> None:
-        with self._transaction() as cx:
-            cx.execute("INSERT INTO etudiant_compte(etudiant_id, mot_de_passe) VALUES (?, ?) "
-                       "ON CONFLICT(etudiant_id) DO UPDATE SET mot_de_passe = excluded.mot_de_passe", (id_, mot_de_passe_hache))
-            m = cx.execute("SELECT matricule FROM etudiant WHERE id = ?", (id_,)).fetchone()
-            tracer(cx, acteur, "nouveau mot de passe", "étudiant", m[0] if m else str(id_))
-
-    def supprimer_etudiant(self, acteur: CompteResponsable, id_: int) -> bool:
-        """Retourne True si l'étudiant a été archivé (historique de présences conservé), False s'il a été effacé."""
-        with self._transaction() as cx:
-            e = cx.execute("SELECT matricule, prenom, nom FROM etudiant WHERE id = ?", (id_,)).fetchone()
-            historique = cx.execute("SELECT EXISTS (SELECT 1 FROM presence WHERE etudiant_id = ?)", (id_,)).fetchone()[0]
-            if historique:
-                cx.execute("INSERT OR IGNORE INTO etudiant_archive(etudiant_id, archive_le) VALUES (?, ?)", (id_, maintenant()))
-                cx.execute("DELETE FROM liste_etudiant WHERE etudiant_id = ?", (id_,))
-                cx.execute("DELETE FROM etudiant_compte WHERE etudiant_id = ?", (id_,))
-                _desactiver_badges(cx, "etudiant_id", id_)
-            else:
-                cx.execute("DELETE FROM etudiant WHERE id = ?", (id_,))
-            tracer(cx, acteur, "suppression", "étudiant",
-                   f"{e[0]} – {e[1]} {e[2]}" + (" (archivé : présences conservées)" if historique else "") if e else str(id_))
-            return bool(historique)
 
     # ---------- enseignants ------------------------------------------------------------------------------
     def lister_enseignants(self, texte: str = "") -> list[sqlite3.Row]:
         motif = f"%{texte}%"
         return self._lire(
-            """SELECT e.id, e.nom, e.prenom, e.email, e.username,
-                      (SELECT COUNT(*) FROM seance WHERE enseignant_id = e.id) AS seances,
-                      (SELECT uid FROM badge b WHERE b.enseignant_id = e.id AND b.actif = 1) AS badge
-               FROM enseignant_actif e
-               WHERE e.nom LIKE ? OR e.prenom LIKE ? OR e.email LIKE ? OR e.username LIKE ? OR (e.prenom || ' ' || e.nom) LIKE ?
-               ORDER BY e.nom, e.prenom""", (motif,) * 5)
-
-    def enseignant_existant(self, email: str, username: str, sauf_id: int | None = None) -> sqlite3.Row | None:
-        return self._un("SELECT id, email, username FROM enseignant WHERE (email = ? OR username = ?) AND id IS NOT ?", (email, username, sauf_id))
+            f"""SELECT p.idpersonne AS id, p.nom, p.prenom, p.email, u.login AS username, e.grade,
+                       (SELECT COUNT(*) FROM seance s WHERE s.idenseignant = p.idpersonne) AS seances,
+                       (SELECT COUNT(*) FROM seance s WHERE s.idenseignant = p.idpersonne AND s.etat = 'PLANIFIEE') AS seances_planifiees, {_BADGE}
+                FROM enseignant e JOIN personne p USING(idpersonne) JOIN utilisateur u USING(idpersonne)
+                WHERE u.statut = 'ACTIF' AND (p.nom LIKE ? OR p.prenom LIKE ? OR p.email LIKE ? OR u.login LIKE ? OR (p.prenom || ' ' || p.nom) LIKE ?)
+                ORDER BY p.nom, p.prenom""", (motif,) * 5)
 
     def enregistrer_enseignant(self, acteur: CompteResponsable, id_: int | None, v: dict, mot_de_passe_hache: str | None) -> int:
         with self._transaction() as cx:
-            champs = (v["nom"], v["prenom"], v["email"], v["username"])
-            if id_ is None:
-                id_ = cx.execute("INSERT INTO enseignant(nom, prenom, email, username, mot_de_passe) VALUES (?,?,?,?,?)",
-                                 (*champs, mot_de_passe_hache)).lastrowid
-                action = "création"
-            else:
-                cx.execute("UPDATE enseignant SET nom = ?, prenom = ?, email = ?, username = ? WHERE id = ?", (*champs, id_))
-                action = "modification"
-            tracer(cx, acteur, action, "enseignant", f"{v['username']} – {v['prenom']} {v['nom']}")
+            id_, action = self._enregistrer(cx, id_, v["username"], v, mot_de_passe_hache)
+            cx.execute("INSERT INTO enseignant(idpersonne, grade) VALUES (?, ?) ON CONFLICT(idpersonne) DO UPDATE SET grade = excluded.grade",
+                       (id_, v.get("grade") or None))
+            tracer(cx, acteur, action, "enseignant", self._libelle(cx, id_))
             return id_
-
-    def supprimer_enseignant(self, acteur: CompteResponsable, id_: int) -> bool:
-        """True : archivé (il a des séances, que la suppression effacerait en cascade) ; False : effacé."""
-        with self._transaction() as cx:
-            e = cx.execute("SELECT username FROM enseignant WHERE id = ?", (id_,)).fetchone()
-            historique = cx.execute("SELECT EXISTS (SELECT 1 FROM seance WHERE enseignant_id = ?)", (id_,)).fetchone()[0]
-            if historique:
-                cx.execute("INSERT OR IGNORE INTO enseignant_archive(enseignant_id, archive_le) VALUES (?, ?)", (id_, maintenant()))
-                # mot de passe invalidé : la connexion est refusée même par un code qui ignorerait enseignant_archive
-                cx.execute("UPDATE enseignant SET mot_de_passe = 'compte_archive' WHERE id = ?", (id_,))
-                _desactiver_badges(cx, "enseignant_id", id_)
-            else:
-                cx.execute("DELETE FROM enseignant WHERE id = ?", (id_,))
-            tracer(cx, acteur, "suppression", "enseignant", (e[0] if e else str(id_)) + (" (archivé : séances conservées)" if historique else ""))
-            return bool(historique)
 
     # ---------- responsables -----------------------------------------------------------------------------
     def lister_responsables(self, texte: str = "") -> list[sqlite3.Row]:
         motif = f"%{texte}%"
-        return self._lire("""SELECT id, username, nom, prenom, email FROM responsable
-                             WHERE username LIKE ? OR COALESCE(nom, '') LIKE ? OR COALESCE(prenom, '') LIKE ? OR COALESCE(email, '') LIKE ?
-                             ORDER BY username""", (motif,) * 4)
-
-    def responsable_par_username(self, username: str, sauf_id: int | None = None) -> sqlite3.Row | None:
-        return self._un("SELECT id FROM responsable WHERE lower(username) = lower(?) AND id IS NOT ?", (username, sauf_id))
+        return self._lire("""SELECT p.idpersonne AS id, u.login AS username, p.nom, p.prenom, p.email
+                             FROM responsabledepartement r JOIN personne p USING(idpersonne) JOIN utilisateur u USING(idpersonne)
+                             WHERE u.statut = 'ACTIF' AND (u.login LIKE ? OR p.nom LIKE ? OR p.prenom LIKE ? OR COALESCE(p.email, '') LIKE ?)
+                             ORDER BY u.login""", (motif,) * 4)
 
     def enregistrer_responsable(self, acteur: CompteResponsable, id_: int | None, v: dict, mot_de_passe_hache: str | None) -> int:
         with self._transaction() as cx:
-            champs = (v["username"], v["nom"] or None, v["prenom"] or None, v["email"] or None)
-            if id_ is None:
-                id_ = cx.execute("INSERT INTO responsable(username, nom, prenom, email, mot_de_passe) VALUES (?,?,?,?,?)",
-                                 (*champs, mot_de_passe_hache)).lastrowid
-                action = "création"
-            else:
-                cx.execute("UPDATE responsable SET username = ?, nom = ?, prenom = ?, email = ? WHERE id = ?", (*champs, id_))
-                action = "modification"
-            tracer(cx, acteur, action, "responsable", v["username"])
+            id_, action = self._enregistrer(cx, id_, v["username"], v, mot_de_passe_hache)
+            cx.execute("INSERT OR IGNORE INTO responsabledepartement VALUES (?)", (id_,))
+            tracer(cx, acteur, action, "responsable", self._libelle(cx, id_))
             return id_
-
-    def supprimer_responsable(self, acteur: CompteResponsable, id_: int) -> None:
-        with self._transaction() as cx:
-            u = cx.execute("SELECT username FROM responsable WHERE id = ?", (id_,)).fetchone()
-            cx.execute("DELETE FROM responsable WHERE id = ?", (id_,))
-            tracer(cx, acteur, "suppression", "responsable", u[0] if u else str(id_))
-
-    # ---------- mots de passe (enseignant, responsable) ------------------------------------------------------
-    def changer_mot_de_passe(self, acteur: CompteResponsable, table: str, id_: int, mot_de_passe_hache: str) -> None:
-        if table not in ("enseignant", "responsable"):
-            raise ValueError(f"Table non autorisée : {table}")
-        with self._transaction() as cx:
-            cx.execute(f"UPDATE {table} SET mot_de_passe = ? WHERE id = ?", (mot_de_passe_hache, id_))
-            u = cx.execute(f"SELECT username FROM {table} WHERE id = ?", (id_,)).fetchone()
-            tracer(cx, acteur, "nouveau mot de passe", table, u[0] if u else str(id_))

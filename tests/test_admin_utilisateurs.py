@@ -14,7 +14,7 @@ from commun.utils.securite import hacher_mot_de_passe, verifier_mot_de_passe
 from tests.outils_admin import ADMIN, actions, fabrique
 from tests.outils_ui import FaussePage, texte_bandeau
 
-ETUDIANT = {"matricule": "0012345678", "nom": "Benali", "prenom": "Amine", "niveau_id": "2", "specialite_id": "1", "groupe_id": "1"}
+ETUDIANT = {"matricule": "0012345678", "nom": "Benali", "prenom": "Amine", "email": "A.Benali@x.dz", "groupe_id": "1"}
 
 
 @pytest.fixture
@@ -32,47 +32,48 @@ def test_creer_etudiant_avec_groupe_et_compte(s, jeu):
     mdp = provisoire(message)
     assert "identifiant : 0012345678" in message and len(mdp) == 10
     e = next(x for x in s.lister_etudiants("Benali"))
-    assert (e["niveau"], e["specialite"], e["groupes"], e["compte"]) == ("M1", "isi", "M1_ISI", "Oui")
-    stocke = jeu.execute("SELECT mot_de_passe FROM etudiant_compte WHERE etudiant_id = ?", (e["id"],)).fetchone()[0]
+    assert (e["niveau"], e["specialite"], e["groupes"], e["email"], e["compte"]) == ("M1", "isi", "M1_ISI", "a.benali@x.dz", "Oui")
+    stocke = jeu.execute("SELECT motdepassehash FROM utilisateur WHERE idpersonne = ?", (e["id"],)).fetchone()[0]
     assert mdp not in stocke and verifier_mot_de_passe(mdp, stocke)
-    assert actions(jeu) == [("création", "étudiant", "0012345678 – Amine Benali")]
+    assert actions(jeu) == [("création : étudiant", "0012345678 – Amine Benali")]
 
 
 @pytest.mark.parametrize("changement,erreur", [
     ({"matricule": "0011537211"}, "déjà utilisé"),
     ({"nom": " "}, "Nom"),
-    ({"niveau_id": ""}, "Niveau"),
+    ({"groupe_id": ""}, "Groupe"),                 # RG-12
+    ({"groupe_id": "99"}, "n'existe plus"),
+    ({"email": ""}, "E-mail"),                     # conflit 14
+    ({"email": "P1@x.dz"}, "P1@x.dz|p1@x.dz est déjà"),
+    ({"matricule": "admin"}, "déjà utilisé"),      # identifiant d'un autre rôle
     ({"matricule": "12 34"}, "Matricule invalide"),
-    ({"niveau_id": "1"}, "RG-12"),                 # groupe M1_ISI mais niveau L3
 ])
 def test_etudiant_refuse(s, changement, erreur):
     with pytest.raises(ErreurMetier, match=erreur):
         s.enregistrer_etudiant(ADMIN, None, ETUDIANT | changement)
 
 
-def test_changer_de_niveau_retire_des_groupes_incompatibles(s, jeu):
-    s.enregistrer_etudiant(ADMIN, 10, {"matricule": "0011537211", "nom": "N1", "prenom": "P1", "niveau_id": "1", "specialite_id": "1", "groupe_id": ""})
-    assert jeu.execute("SELECT COUNT(*) FROM liste_etudiant WHERE etudiant_id = 10").fetchone()[0] == 0
-    assert s.lister_etudiants("0011537211")[0]["niveau"] == "L3"
+def test_changer_de_groupe_garde_les_groupes_de_la_meme_classe(s, jeu):
+    jeu.executescript("INSERT INTO liste VALUES (2,'M1_ISI_B',2,1),(3,'L3_ISI',1,1);")
+    p1 = {"matricule": "0011537211", "nom": "N1", "prenom": "P1", "email": "p1@x.dz"}
+    s.enregistrer_etudiant(ADMIN, 10, p1 | {"groupe_id": "2"})
+    e = s.lister_etudiants("0011537211")
+    assert len(e) == 1 and (e[0]["groupes"], e[0]["niveau"]) == ("M1_ISI, M1_ISI_B", "M1")          # deux groupes, une seule ligne
+    s.enregistrer_etudiant(ADMIN, 10, p1 | {"groupe_id": "3"})
+    e = s.lister_etudiants("0011537211")[0]
+    assert (e["groupes"], e["niveau"]) == ("L3_ISI", "L3")                                             # conflit 11 : une seule classe
 
 
-def test_supprimer_etudiant_avec_presences_conserve_l_historique(s, jeu):
-    jeu.execute("INSERT INTO badge(uid, etudiant_id, associe_le) VALUES ('AA', 10, '2026-01-01 00:00:00')")
+def test_supprimer_etudiant_conserve_tout(s, jeu):
+    jeu.execute("INSERT INTO badge(uid, dateattribution, statut, idpersonne) VALUES ('AA', '2026-01-01', 'ACTIF', 10)")
     jeu.commit()
-    assert "présences passées sont conservées" in s.supprimer_etudiant(ADMIN, 10, "P1 N1")
+    assert "historique conservé" in s.supprimer(ADMIN, "étudiant", 10, "P1 N1")
     assert [e["id"] for e in s.lister_etudiants()] == [11]
-    assert jeu.execute("SELECT COUNT(*) FROM presence WHERE etudiant_id = 10").fetchone()[0] == 1
-    assert tuple(jeu.execute("SELECT actif, motif_desactivation FROM badge").fetchone()) == (0, "compte supprimé")
-    assert jeu.execute("SELECT COUNT(*) FROM liste_etudiant WHERE etudiant_id = 10").fetchone()[0] == 0
-    with pytest.raises(ErreurMetier, match="étudiant supprimé"):
+    assert jeu.execute("SELECT statut FROM utilisateur WHERE idpersonne = 10").fetchone()[0] == "SUPPRIME"
+    assert jeu.execute("SELECT COUNT(*) FROM presence WHERE idetudiant = 10").fetchone()[0] == 1
+    assert jeu.execute("SELECT statut, datedesactivation IS NOT NULL FROM badge").fetchone()[:] == ("DESACTIVE", 1)
+    with pytest.raises(ErreurMetier, match="compte supprimé"):
         s.enregistrer_etudiant(ADMIN, None, ETUDIANT | {"matricule": "0011537211"})
-
-
-def test_supprimer_etudiant_sans_historique_l_efface(s, jeu):
-    s.enregistrer_etudiant(ADMIN, None, ETUDIANT)
-    id_ = s.lister_etudiants("Benali")[0]["id"]
-    assert s.supprimer_etudiant(ADMIN, id_, "Amine Benali") == "Étudiant Amine Benali supprimé."
-    assert jeu.execute("SELECT COUNT(*) FROM etudiant WHERE id = ?", (id_,)).fetchone()[0] == 0
 
 
 def test_filtres_etudiants(s):
@@ -85,36 +86,35 @@ def test_filtres_etudiants(s):
 def test_enseignant_creation_modification_unicite(s, jeu):
     message = s.enregistrer_enseignant(ADMIN, None, {"nom": "Kaci", "prenom": "Sara", "email": "S.Kaci@Univ.dz", "username": "SKaci"})
     assert "Identifiant : skaci" in message
-    assert tuple(jeu.execute("SELECT email, username FROM enseignant WHERE nom = 'Kaci'").fetchone()) == ("s.kaci@univ.dz", "skaci")
+    assert tuple(jeu.execute("SELECT email, login FROM personne JOIN utilisateur USING(idpersonne) WHERE nom = 'Kaci'").fetchone()) == ("s.kaci@univ.dz", "skaci")
     with pytest.raises(ErreurMetier, match="L'adresse e-mail"):
         s.enregistrer_enseignant(ADMIN, None, {"nom": "X", "prenom": "Y", "email": "a@x.dz", "username": "autre"})
-    with pytest.raises(ErreurMetier, match="Le nom d'utilisateur"):
+    with pytest.raises(ErreurMetier, match="L'identifiant « a_1 »"):
         s.enregistrer_enseignant(ADMIN, None, {"nom": "X", "prenom": "Y", "email": "z@x.dz", "username": "A_1"})
     with pytest.raises(ErreurMetier, match="e-mail invalide"):
         s.enregistrer_enseignant(ADMIN, None, {"nom": "X", "prenom": "Y", "email": "pas-un-mail", "username": "xyz"})
     s.enregistrer_enseignant(ADMIN, 1, {"nom": "A", "prenom": "Bob", "email": "a@x.dz", "username": "a_1"})      # garder ses propres valeurs
 
 
-def test_supprimer_enseignant_avec_seances_archive(s, jeu):
-    assert "réattribuées par le responsable" in s.supprimer_enseignant(ADMIN, 1, "B A")
+def test_supprimer_enseignant_conserve_ses_seances(s, jeu):
+    assert s.lister_enseignants()[0]["seances_planifiees"] == 1
+    s.supprimer(ADMIN, "enseignant", 1, "B A")
     assert s.lister_enseignants() == []
-    assert jeu.execute("SELECT COUNT(*) FROM seance WHERE enseignant_id = 1").fetchone()[0] == 1           # séances conservées
-    assert jeu.execute("SELECT COUNT(*) FROM presence").fetchone()[0] == 2
-    assert jeu.execute("SELECT mot_de_passe FROM enseignant WHERE id = 1").fetchone()[0] == "compte_archive"
+    assert jeu.execute("SELECT COUNT(*) FROM seance WHERE idenseignant = 1").fetchone()[0] == 1
 
 
 # ---------- responsables ---------------------------------------------------------------------------------
 def test_responsable_cree_peut_se_connecter_puis_supprime(s, jeu):
-    mdp = provisoire(s.enregistrer_responsable(ADMIN, None, {"username": "chef.dep", "nom": "", "prenom": "", "email": ""}))
+    mdp = provisoire(s.enregistrer_responsable(ADMIN, None, {"username": "chef.dep", "nom": "Chef", "prenom": "Dep", "email": "chef@x.dz"}))
     auth = AuthentificationService(ResponsableRepository(fabrique(jeu)))
     assert auth.authentifier("chef.dep", mdp) is not None
     with pytest.raises(ErreurMetier, match="déjà utilisé"):
-        s.enregistrer_responsable(ADMIN, None, {"username": "Chef.Dep"})
+        s.enregistrer_responsable(ADMIN, None, {"username": "Chef.Dep", "nom": "C", "prenom": "D", "email": "autre@x.dz"})
     nouveau = s.nouveau_mot_de_passe(ADMIN, "responsable", s.lister_responsables()[0]["id"], "chef.dep").rsplit(" ", 1)[1]
     assert auth.authentifier("chef.dep", mdp) is None and auth.authentifier("chef.dep", nouveau) is not None
-    s.supprimer_responsable(ADMIN, s.lister_responsables()[0]["id"], "chef.dep")
+    s.supprimer(ADMIN, "responsable", s.lister_responsables()[0]["id"], "chef.dep")
     assert auth.authentifier("chef.dep", nouveau) is None
-    assert [a[0] for a in actions(jeu)] == ["création", "nouveau mot de passe", "suppression"]
+    assert [a[0].split(" : ")[0] for a in actions(jeu)] == ["création", "nouveau mot de passe", "suppression"]
 
 
 # ---------- écran ------------------------------------------------------------------------------------------

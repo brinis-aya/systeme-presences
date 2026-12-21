@@ -1,325 +1,262 @@
--- =====================================================================
--- Système de présences : schéma SQLite partagé (Responsable + Enseignant)
--- Fichier cible : data/presences.db
--- Pragmas à appliquer à CHAQUE connexion (voir commun/database/connexion.py) :
---   PRAGMA foreign_keys = ON;  PRAGMA busy_timeout = 5000;
--- Pragma persistant (posé à la création) : PRAGMA journal_mode = WAL;
--- =====================================================================
-
+-- Schéma SQLite de la base partagée (Administrateur, Responsable, Enseignant, serveur local).
+-- Conversion SQLite de « schema (1).sql » (PostgreSQL) : mêmes tables, mêmes colonnes, mêmes contraintes.
+--   INT PRIMARY KEY -> INTEGER PRIMARY KEY (numérotation automatique), VARCHAR / DATE / TIME / TIMESTAMP -> TEXT.
+-- Formats à respecter partout (SQLite compare des textes) :
+--   DATE 'AAAA-MM-JJ' ; TIME 'HH:MM:SS' ; TIMESTAMP 'AAAA-MM-JJ HH:MM:SS'.
 PRAGMA foreign_keys = ON;
 
--- ---------- Référentiels ---------------------------------------------
+-- Schéma relationnel : système intelligent de contrôle d'accès et de présence
+-- Tous les noms sont en minuscules : écrire les requêtes sans guillemets, ex. SELECT * FROM personne;
+
+--
+-- Contraintes NON déclarées ici (à traiter par déclencheur ou par l'application) :
+--   RG-11 : pas deux séances sur le même créneau pour une salle ou un enseignant
+--   RG-08 : seul l'enseignant de la séance peut corriger une présence
+--   RG-14 / ES-07 : journal, corrections et PV non modifiables
+--   RG-12 : un étudiant et une séance ont au moins un groupe (liste)
+--   ES-04 : blocage après 5 échecs de connexion (logique applicative)
+--
+-- Règles traitées par l'application :
+--   conflit 11 : tous les groupes d'un étudiant ont le même niveau et la même spécialité
+--   conflit 6  : un compte supprimé passe à SUPPRIME et son badge est désactivé
+--   conflit 10 : un badge n'est réactivable que pour la même personne, si elle n'a aucun autre badge actif
+--   conflit 14 : l'e-mail est obligatoire pour les utilisateurs avec compte
+
+CREATE TABLE personne (
+    idpersonne  INTEGER PRIMARY KEY,
+    nom         TEXT NOT NULL,
+    prenom      TEXT NOT NULL,
+    email       TEXT UNIQUE,
+    telephone   TEXT
+);
+
 CREATE TABLE niveau (
-    id   INTEGER PRIMARY KEY,                 -- ex-idNiveau
-    nom  TEXT NOT NULL UNIQUE                 -- L1, L2, L3, M1, M2, D1..D3 (règle gérée par le service)
+    idniveau    INTEGER PRIMARY KEY,
+    libelle     TEXT NOT NULL UNIQUE
 );
 
 CREATE TABLE specialite (
-    id   INTEGER PRIMARY KEY,                 -- ex-idSpecialite
-    nom  TEXT NOT NULL UNIQUE
+    idspecialite INTEGER PRIMARY KEY,
+    libelle      TEXT NOT NULL UNIQUE
 );
 
 CREATE TABLE matiere (
-    id   INTEGER PRIMARY KEY,                 -- ex-idMatiere
-    nom  TEXT NOT NULL UNIQUE
+    idmatiere   INTEGER PRIMARY KEY,
+    nom         TEXT NOT NULL
 );
 
 CREATE TABLE salle (
-    id   INTEGER PRIMARY KEY,                 -- ex-idSalle
-    nom  TEXT NOT NULL UNIQUE
+    idsalle     INTEGER PRIMARY KEY,
+    nom         TEXT NOT NULL UNIQUE,
+    type        TEXT NOT NULL CHECK (type IN ('AMPHITHEATRE', 'TD', 'TP'))
 );
 
-CREATE TABLE type_seance (
-    id      INTEGER PRIMARY KEY,
-    valeur  TEXT NOT NULL UNIQUE              -- COUR, TD, TP (graphie d'origine conservée)
+-- utilisateur : sous-type de personne (ceux qui ont un compte)
+CREATE TABLE utilisateur (
+    idpersonne          INTEGER PRIMARY KEY REFERENCES personne(idpersonne),
+    login               TEXT NOT NULL UNIQUE,
+    motdepassehash      TEXT NOT NULL,
+    statut              TEXT NOT NULL CHECK (statut IN ('ACTIF', 'SUPPRIME')),
+    tentativesechouees  INTEGER NOT NULL DEFAULT 0 CHECK (tentativesechouees >= 0),
+    dateblocage         TEXT
 );
 
--- ---------- Comptes --------------------------------------------------
-CREATE TABLE responsable (
-    id             INTEGER PRIMARY KEY,
-    username       TEXT NOT NULL UNIQUE,
-    mot_de_passe   TEXT NOT NULL,             -- format : pbkdf2_sha256$iter$sel$hash | legacy_sha256$hex
-    nom            TEXT,
-    prenom         TEXT,
-    email          TEXT
+CREATE TABLE etudiant (
+    idpersonne  INTEGER PRIMARY KEY REFERENCES utilisateur(idpersonne),
+    matricule   TEXT NOT NULL UNIQUE
 );
 
 CREATE TABLE enseignant (
-    id             INTEGER PRIMARY KEY,       -- ex-idEnseignant : clé d'identification unique
-    nom            TEXT NOT NULL,
-    prenom         TEXT NOT NULL,
-    email          TEXT NOT NULL UNIQUE,      -- stocké en minuscules
-    username       TEXT NOT NULL UNIQUE,      -- stocké en minuscules
-    mot_de_passe   TEXT NOT NULL              -- même format que responsable
+    idpersonne  INTEGER PRIMARY KEY REFERENCES utilisateur(idpersonne),
+    grade       TEXT
 );
 
--- ---------- Étudiants et listes --------------------------------------
-CREATE TABLE etudiant (
-    id            INTEGER PRIMARY KEY,        -- ex-idEtudiant (ids d'origine conservés)
-    matricule     TEXT NOT NULL UNIQUE,       -- TEXT : zéros de tête conservés (ex. 0011537211)
-    nom           TEXT NOT NULL,
-    prenom        TEXT NOT NULL,
-    niveau_id     INTEGER NOT NULL REFERENCES niveau(id)     ON DELETE RESTRICT,
-    specialite_id INTEGER NOT NULL REFERENCES specialite(id) ON DELETE RESTRICT
+CREATE TABLE responsabledepartement (
+    idpersonne  INTEGER PRIMARY KEY REFERENCES utilisateur(idpersonne)
+);
+
+CREATE TABLE administrateur (
+    idpersonne  INTEGER PRIMARY KEY REFERENCES utilisateur(idpersonne)
+);
+
+-- agentservice : porteur de badge, sans compte (RG-04, EF-05)
+CREATE TABLE agentservice (
+    idpersonne  INTEGER PRIMARY KEY REFERENCES personne(idpersonne)
+);
+
+-- badge : porté par une personne (étudiant, enseignant ou agent)
+CREATE TABLE badge (
+    idbadge            INTEGER PRIMARY KEY,
+    uid                TEXT NOT NULL UNIQUE,
+    dateattribution    TEXT NOT NULL,
+    datedesactivation  TEXT,
+    statut             TEXT NOT NULL CHECK (statut IN ('ACTIF', 'DESACTIVE')),
+    idpersonne         INTEGER NOT NULL REFERENCES personne(idpersonne)
 );
 
 CREATE TABLE liste (
-    id            INTEGER PRIMARY KEY,        -- ex-idListe
-    nom           TEXT NOT NULL UNIQUE,
-    niveau_id     INTEGER NOT NULL REFERENCES niveau(id)     ON DELETE RESTRICT,
-    specialite_id INTEGER NOT NULL REFERENCES specialite(id) ON DELETE RESTRICT
+    idliste       INTEGER PRIMARY KEY,
+    nom           TEXT NOT NULL,
+    idniveau      INTEGER NOT NULL REFERENCES niveau(idniveau),
+    idspecialite  INTEGER NOT NULL REFERENCES specialite(idspecialite)
 );
 
--- Remplace Liste.etudiants (LINKSET). Supprimer un étudiant ou une liste nettoie les liens.
-CREATE TABLE liste_etudiant (
-    liste_id     INTEGER NOT NULL REFERENCES liste(id)    ON DELETE CASCADE,
-    etudiant_id  INTEGER NOT NULL REFERENCES etudiant(id) ON DELETE CASCADE,
-    PRIMARY KEY (liste_id, etudiant_id)
-) WITHOUT ROWID;
+CREATE TABLE appartenance (
+    idetudiant  INTEGER NOT NULL REFERENCES etudiant(idpersonne),
+    idliste     INTEGER NOT NULL REFERENCES liste(idliste),
+    PRIMARY KEY (idetudiant, idliste)
+);
 
--- ---------- Emploi du temps -------------------------------------------
--- Niveau et spécialité d'une séance se déduisent de sa liste (plus de colonnes redondantes).
+CREATE TABLE pointcontrole (
+    idpoint              INTEGER PRIMARY KEY,
+    nom                  TEXT NOT NULL,
+    localisation         TEXT,
+    statut               TEXT NOT NULL CHECK (statut IN ('ACTIF', 'DESACTIVE')),
+    cleauthentification  TEXT NOT NULL,
+    idsalle              INTEGER REFERENCES salle(idsalle)
+);
+
 CREATE TABLE seance (
-    id            INTEGER PRIMARY KEY,        -- ex-idSeance
-    jour          TEXT NOT NULL CHECK (jour IN
-                    ('Dimanche','Lundi','Mardi','Mercredi','Jeudi','Samedi')),
-    heure_debut   TEXT NOT NULL CHECK (heure_debut GLOB '[0-2][0-9]:[0-5][0-9]'),
-    heure_fin     TEXT NOT NULL CHECK (heure_fin   GLOB '[0-2][0-9]:[0-5][0-9]'),
-    enseignant_id INTEGER NOT NULL REFERENCES enseignant(id)  ON DELETE CASCADE,  -- comportement Java conservé
-    matiere_id    INTEGER NOT NULL REFERENCES matiere(id)     ON DELETE RESTRICT,
-    salle_id      INTEGER NOT NULL REFERENCES salle(id)       ON DELETE RESTRICT,
-    type_id       INTEGER NOT NULL REFERENCES type_seance(id) ON DELETE RESTRICT,
-    liste_id      INTEGER NOT NULL REFERENCES liste(id)       ON DELETE RESTRICT,
-    CHECK (heure_debut < heure_fin)
+    idseance                INTEGER PRIMARY KEY,
+    date                    TEXT NOT NULL,
+    heuredebut              TEXT NOT NULL,
+    heurefin                TEXT NOT NULL,
+    heurearriveeenseignant  TEXT,
+    type                    TEXT NOT NULL CHECK (type IN ('COURS', 'TD', 'TP')),
+    etat                    TEXT NOT NULL DEFAULT 'PLANIFIEE'
+                            CHECK (etat IN ('PLANIFIEE', 'OUVERTE', 'ENSEIGNANT_ABSENT', 'TERMINEE')),
+    idenseignant            INTEGER NOT NULL REFERENCES enseignant(idpersonne),
+    idsalle                 INTEGER NOT NULL REFERENCES salle(idsalle),
+    idmatiere               INTEGER NOT NULL REFERENCES matiere(idmatiere),
+    CHECK (heurefin > heuredebut)
 );
-CREATE INDEX idx_seance_salle_jour ON seance(salle_id, jour, heure_debut);
-CREATE INDEX idx_seance_enseignant ON seance(enseignant_id);
-CREATE INDEX idx_seance_liste      ON seance(liste_id);
-CREATE INDEX idx_seance_matiere    ON seance(matiere_id);
 
--- ---------- Rapports de présence (écrits par l'app Enseignant) --------
-CREATE TABLE rapport (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    code        TEXT UNIQUE,                            -- ex-idRapport (texte)
-    nom         TEXT,                                   -- ex-nomRapport
-    date_saisie TEXT NOT NULL,                          -- 'YYYY-MM-DD HH:MM:SS'
-    statut      TEXT NOT NULL,                          -- SAISI_SEMAINE | AUTO_SAISI_SEMAINE
-    seance_id   INTEGER REFERENCES seance(id)  ON DELETE SET NULL,
-    matiere_id  INTEGER NOT NULL REFERENCES matiere(id) ON DELETE RESTRICT,
-    liste_id    INTEGER NOT NULL REFERENCES liste(id)   ON DELETE RESTRICT
+CREATE TABLE seanceliste (
+    idseance  INTEGER NOT NULL REFERENCES seance(idseance),
+    idliste   INTEGER NOT NULL REFERENCES liste(idliste),
+    PRIMARY KEY (idseance, idliste)
 );
-CREATE INDEX idx_rapport_matiere_liste ON rapport(matiere_id, liste_id, date_saisie);
-CREATE INDEX idx_rapport_date          ON rapport(date_saisie);
 
--- Remplace Rapport.presences (texte matricule -> statut)
 CREATE TABLE presence (
-    rapport_id   INTEGER NOT NULL REFERENCES rapport(id)  ON DELETE CASCADE,
-    etudiant_id  INTEGER NOT NULL REFERENCES etudiant(id) ON DELETE CASCADE,
-    statut       TEXT NOT NULL CHECK (statut IN ('present','absent')),
-    PRIMARY KEY (rapport_id, etudiant_id)
-) WITHOUT ROWID;
-CREATE INDEX idx_presence_etudiant ON presence(etudiant_id);
-
--- =====================================================================
--- ==== ADMINISTRATION (idempotent) ====
--- Tout ce qui suit ce marqueur est rejoué par `python -m commun.database.mise_a_jour` sur une base
--- existante : uniquement des CREATE ... IF NOT EXISTS. Les tables d'origine ne sont pas modifiées
--- (aucune colonne ajoutée : les INSERT positionnels existants continuent de fonctionner) ; les
--- informations en plus vivent dans des tables liées 1-1.
--- =====================================================================
-
--- Type de salle (UC24). Absente pour les salles migrées tant que l'administrateur ne l'a pas renseigné.
-CREATE TABLE IF NOT EXISTS salle_type (
-    salle_id  INTEGER PRIMARY KEY REFERENCES salle(id) ON DELETE CASCADE,
-    type      TEXT NOT NULL CHECK (type IN ('Amphithéâtre','TD','TP'))
+    idpresence      INTEGER PRIMARY KEY,
+    heureentree     TEXT,
+    heuresortie     TEXT,
+    dureeeffective  TEXT,
+    statut          TEXT NOT NULL
+                    CHECK (statut IN ('PRESENT', 'EN_RETARD', 'ABSENT', 'SORTIE_NON_BADGEE')),
+    idetudiant      INTEGER NOT NULL REFERENCES etudiant(idpersonne),
+    idseance        INTEGER NOT NULL REFERENCES seance(idseance),
+    UNIQUE (idetudiant, idseance)   -- EF-13 : une seule présence par étudiant et par séance
 );
 
--- Mot de passe de l'espace étudiant (EF-19, EF-32) ; l'identifiant de connexion est le matricule.
-CREATE TABLE IF NOT EXISTS etudiant_compte (
-    etudiant_id   INTEGER PRIMARY KEY REFERENCES etudiant(id) ON DELETE CASCADE,
-    mot_de_passe  TEXT NOT NULL                -- pbkdf2_sha256
+CREATE TABLE correction (
+    idcorrection   INTEGER PRIMARY KEY,
+    dateheure      TEXT NOT NULL,
+    ancienstatut   TEXT NOT NULL
+                   CHECK (ancienstatut IN ('PRESENT', 'EN_RETARD', 'ABSENT', 'SORTIE_NON_BADGEE')),
+    nouveaustatut  TEXT NOT NULL
+                   CHECK (nouveaustatut IN ('PRESENT', 'EN_RETARD', 'ABSENT', 'SORTIE_NON_BADGEE')),
+    motif          TEXT NOT NULL,           -- obligatoire (RG-08)
+    idpresence     INTEGER NOT NULL REFERENCES presence(idpresence),
+    idenseignant   INTEGER NOT NULL REFERENCES enseignant(idpersonne)
 );
 
--- Comptes supprimés par l'administrateur alors qu'ils ont un historique (UC20 A2) : la ligne d'origine est
--- conservée pour ne pas effacer les présences (presence.etudiant_id est ON DELETE CASCADE).
--- À exclure des listes, des connexions et de l'appel : utiliser les vues etudiant_actif / enseignant_actif.
-CREATE TABLE IF NOT EXISTS etudiant_archive (
-    etudiant_id  INTEGER PRIMARY KEY REFERENCES etudiant(id) ON DELETE CASCADE,
-    archive_le   TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS enseignant_archive (
-    enseignant_id  INTEGER PRIMARY KEY REFERENCES enseignant(id) ON DELETE CASCADE,
-    archive_le     TEXT NOT NULL
-);
-CREATE VIEW IF NOT EXISTS etudiant_actif AS
-    SELECT * FROM etudiant WHERE id NOT IN (SELECT etudiant_id FROM etudiant_archive);
-CREATE VIEW IF NOT EXISTS enseignant_actif AS
-    SELECT * FROM enseignant WHERE id NOT IN (SELECT enseignant_id FROM enseignant_archive);
-
-CREATE TABLE IF NOT EXISTS administrateur (
-    id               INTEGER PRIMARY KEY,
-    username         TEXT NOT NULL UNIQUE,
-    mot_de_passe     TEXT NOT NULL,            -- pbkdf2_sha256 (voir commun/utils/securite.py)
-    nom              TEXT,
-    prenom           TEXT,
-    email            TEXT,
-    echecs_connexion INTEGER NOT NULL DEFAULT 0,   -- ES-04 : 5 échecs -> blocage 15 min
-    bloque_jusqu_a   TEXT                          -- 'YYYY-MM-DD HH:MM:SS' ou NULL
+-- tentativeacces : toute tentative, y compris carte inconnue (idbadge vide) ou cours non programmé (idseance vide)
+CREATE TABLE tentativeacces (
+    idacces    INTEGER PRIMARY KEY,
+    uid        TEXT NOT NULL,
+    dateheure  TEXT NOT NULL,
+    decision   TEXT NOT NULL CHECK (decision IN ('AUTORISE', 'REFUSE')),
+    motif      TEXT CHECK (motif IN ('CARTE_INVALIDE', 'CARTE_DESACTIVEE',
+                                            'COURS_NON_PROGRAMME', 'ENSEIGNANT_NON_ARRIVE')),
+    idbadge    INTEGER REFERENCES badge(idbadge),
+    idsalle    INTEGER NOT NULL REFERENCES salle(idsalle),
+    idpoint    INTEGER NOT NULL REFERENCES pointcontrole(idpoint),
+    idseance   INTEGER REFERENCES seance(idseance),
+    CHECK ((decision = 'REFUSE' AND motif IS NOT NULL)
+        OR (decision = 'AUTORISE' AND motif IS NULL))
 );
 
--- Agents de service : badgent au point de contrôle, sans compte sur la plateforme (EF-05, EF-20).
-CREATE TABLE IF NOT EXISTS agent (
-    id         INTEGER PRIMARY KEY,
-    nom        TEXT NOT NULL,
-    prenom     TEXT NOT NULL,
-    telephone  TEXT,
-    fonction   TEXT                            -- ménage, maintenance...
+CREATE TABLE procesverbal (
+    idpv           INTEGER PRIMARY KEY,
+    datecreation   TEXT NOT NULL,
+    description    TEXT,
+    type           TEXT,
+    idseance       INTEGER NOT NULL UNIQUE REFERENCES seance(idseance),   -- 0..1 PV par séance
+    idresponsable  INTEGER NOT NULL REFERENCES responsabledepartement(idpersonne)
 );
 
--- Points de contrôle IoT : au plus une salle par point, une salle peut en avoir plusieurs (EF-22).
-CREATE TABLE IF NOT EXISTS point_controle (
-    id           INTEGER PRIMARY KEY,
-    identifiant  TEXT NOT NULL UNIQUE,         -- ex. PC-A101-1
-    description  TEXT,
-    salle_id     INTEGER REFERENCES salle(id) ON DELETE SET NULL,
-    actif        INTEGER NOT NULL DEFAULT 1 CHECK (actif IN (0, 1)),
-    cle_hash     TEXT NOT NULL                 -- SHA-256 de la clé de l'équipement (ES-06), jamais la clé en clair
+CREATE TABLE notification (
+    idnotification  INTEGER PRIMARY KEY,
+    contenu         TEXT NOT NULL,
+    dateenvoi       TEXT NOT NULL,
+    type            TEXT,
+    statut          TEXT CHECK (statut IN ('NON_TRAITEE', 'TRAITEE')),
+    idseance        INTEGER NOT NULL REFERENCES seance(idseance),
+    idresponsable   INTEGER NOT NULL REFERENCES responsabledepartement(idpersonne)
 );
-CREATE INDEX IF NOT EXISTS idx_point_controle_salle ON point_controle(salle_id);
 
--- Badges RFID : exactement un porteur (étudiant, enseignant ou agent). RG-01 : un UID actif = une personne.
-CREATE TABLE IF NOT EXISTS badge (
-    id                  INTEGER PRIMARY KEY,
-    uid                 TEXT NOT NULL,         -- hexadécimal majuscule sans séparateur
-    etudiant_id         INTEGER REFERENCES etudiant(id)   ON DELETE CASCADE,
-    enseignant_id       INTEGER REFERENCES enseignant(id) ON DELETE CASCADE,
-    agent_id            INTEGER REFERENCES agent(id)      ON DELETE CASCADE,
-    actif               INTEGER NOT NULL DEFAULT 1 CHECK (actif IN (0, 1)),
-    associe_le          TEXT NOT NULL,
-    desactive_le        TEXT,
-    motif_desactivation TEXT,                  -- 'perdu' (UC23), 'compte supprimé'...
-    CHECK ((etudiant_id IS NOT NULL) + (enseignant_id IS NOT NULL) + (agent_id IS NOT NULL) = 1)
+-- Seuils (en minutes pour les délais)
+CREATE TABLE seuil (
+    idseuil                INTEGER PRIMARY KEY,
+    retard                 INTEGER NOT NULL,
+    absenceenseignant      INTEGER NOT NULL,
+    sallesansetudiant      INTEGER NOT NULL,
+    sortienonbadgee        INTEGER NOT NULL,
+    delaientreeenseignant  INTEGER NOT NULL DEFAULT 15 CHECK (delaientreeenseignant >= 0),
+    idresponsable          INTEGER NOT NULL UNIQUE REFERENCES responsabledepartement(idpersonne)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_badge_uid_actif        ON badge(uid)           WHERE actif = 1;
-CREATE UNIQUE INDEX IF NOT EXISTS ux_badge_etudiant_actif   ON badge(etudiant_id)   WHERE actif = 1 AND etudiant_id IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS ux_badge_enseignant_actif ON badge(enseignant_id) WHERE actif = 1 AND enseignant_id IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS ux_badge_agent_actif      ON badge(agent_id)      WHERE actif = 1 AND agent_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_badge_uid ON badge(uid);
 
--- Journal des accès (EF-08, EF-25), écrit par le serveur local. Pas de clé étrangère : le journal
--- survit à la suppression d'une salle, d'un agent ou d'un badge ; les libellés sont copiés au moment de l'accès.
-CREATE TABLE IF NOT EXISTS journal_acces (
-    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-    horodatage         TEXT NOT NULL,          -- 'YYYY-MM-DD HH:MM:SS'
-    uid                TEXT NOT NULL,
-    type_personne      TEXT CHECK (type_personne IN ('etudiant','enseignant','agent')),   -- NULL : carte inconnue
-    personne_id        INTEGER,
-    personne           TEXT,                   -- « Prénom Nom » au moment de l'accès
-    salle_id           INTEGER,
-    salle              TEXT,
-    point_controle_id  INTEGER,
-    sens               TEXT NOT NULL DEFAULT 'entree' CHECK (sens IN ('entree','sortie')),
-    decision           TEXT NOT NULL CHECK (decision IN ('autorise','refuse')),
-    motif              TEXT                    -- Carte invalide, Carte désactivée, Cours non programmé, Enseignant non arrivé...
+CREATE TABLE historiqueaction (
+    idaction       INTEGER PRIMARY KEY,
+    dateheure      TEXT NOT NULL,
+    action         TEXT NOT NULL,
+    detail         TEXT,
+    idutilisateur  INTEGER NOT NULL REFERENCES utilisateur(idpersonne)
 );
-CREATE INDEX IF NOT EXISTS idx_journal_acces_date  ON journal_acces(horodatage);
-CREATE INDEX IF NOT EXISTS idx_journal_acces_salle ON journal_acces(salle_id, horodatage);
 
--- Historique des corrections de présence (EF-14, EF-33, UC03), écrit par l'application Enseignant.
-CREATE TABLE IF NOT EXISTS historique_correction (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    horodatage      TEXT NOT NULL,
-    enseignant_id   INTEGER,
-    auteur          TEXT NOT NULL,             -- « Prénom Nom » de l'enseignant
-    seance_id       INTEGER,
-    seance          TEXT,                      -- libellé de la séance (matière, jour, créneau, salle)
-    date_seance     TEXT,                      -- 'YYYY-MM-DD'
-    etudiant_id     INTEGER,
-    etudiant        TEXT,                      -- « matricule – Prénom Nom »
-    ancien_statut   TEXT NOT NULL,
-    nouveau_statut  TEXT NOT NULL,
-    motif           TEXT NOT NULL CHECK (length(trim(motif)) > 0)
-);
-CREATE INDEX IF NOT EXISTS idx_historique_correction_date ON historique_correction(horodatage);
+-- Vue pour l'espace étudiant : niveau et spécialité de chaque étudiant (conflit 11)
+CREATE VIEW vueetudiant AS
+SELECT a.idetudiant, n.libelle AS niveau, s.libelle AS specialite
+FROM appartenance a
+JOIN liste l ON l.idliste = a.idliste
+JOIN niveau n ON n.idniveau = l.idniveau
+JOIN specialite s ON s.idspecialite = l.idspecialite;
 
--- Historique des actions d'administration (EF-33), écrit dans la même transaction que l'action.
-CREATE TABLE IF NOT EXISTS historique_action (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    horodatage  TEXT NOT NULL,
-    role        TEXT NOT NULL,                 -- administrateur, responsable...
-    acteur_id   INTEGER,
-    acteur      TEXT NOT NULL,                 -- identifiant de connexion
-    action      TEXT NOT NULL,                 -- création, modification, suppression, import, connexion...
-    objet       TEXT NOT NULL,                 -- salle, badge, étudiant...
-    detail      TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_historique_action_date ON historique_action(horodatage);
 
--- ES-07 / RG-14 : journal et historiques ni modifiables ni supprimables.
-CREATE TRIGGER IF NOT EXISTS journal_acces_sans_modification BEFORE UPDATE ON journal_acces
+-- ==== COMPLEMENTS (idempotent) ====
+-- Règles que l'en-tête laisse aux déclencheurs. Aucune table ni colonne en plus. Rejoué par
+-- `python -m commun.database.mise_a_jour` : uniquement des CREATE ... IF NOT EXISTS.
+
+-- RG-01 / conflit 10 : une personne a au plus un badge actif
+CREATE UNIQUE INDEX IF NOT EXISTS ux_badge_actif_par_personne ON badge(idpersonne) WHERE statut = 'ACTIF';
+
+CREATE INDEX IF NOT EXISTS idx_appartenance_liste   ON appartenance(idliste);
+CREATE INDEX IF NOT EXISTS idx_seance_date_salle    ON seance(date, idsalle);
+CREATE INDEX IF NOT EXISTS idx_seance_enseignant    ON seance(idenseignant, date);
+CREATE INDEX IF NOT EXISTS idx_seance_salle         ON seance(idsalle);
+CREATE INDEX IF NOT EXISTS idx_seanceliste_liste    ON seanceliste(idliste);
+CREATE INDEX IF NOT EXISTS idx_presence_seance      ON presence(idseance);
+CREATE INDEX IF NOT EXISTS idx_correction_presence  ON correction(idpresence);
+CREATE INDEX IF NOT EXISTS idx_tentativeacces_date  ON tentativeacces(dateheure);
+CREATE INDEX IF NOT EXISTS idx_tentativeacces_salle ON tentativeacces(idsalle);
+CREATE INDEX IF NOT EXISTS idx_tentativeacces_point ON tentativeacces(idpoint);
+CREATE INDEX IF NOT EXISTS idx_historiqueaction_date ON historiqueaction(dateheure);
+
+-- RG-14 / ES-07 : journal, corrections, PV et historique ni modifiables ni supprimables
+CREATE TRIGGER IF NOT EXISTS tentativeacces_sans_modification BEFORE UPDATE ON tentativeacces
 BEGIN SELECT RAISE(ABORT, 'Le journal des accès ne peut pas être modifié'); END;
-CREATE TRIGGER IF NOT EXISTS journal_acces_sans_suppression BEFORE DELETE ON journal_acces
+CREATE TRIGGER IF NOT EXISTS tentativeacces_sans_suppression BEFORE DELETE ON tentativeacces
 BEGIN SELECT RAISE(ABORT, 'Le journal des accès ne peut pas être supprimé'); END;
-CREATE TRIGGER IF NOT EXISTS historique_correction_sans_modification BEFORE UPDATE ON historique_correction
+CREATE TRIGGER IF NOT EXISTS correction_sans_modification BEFORE UPDATE ON correction
 BEGIN SELECT RAISE(ABORT, 'L''historique des corrections ne peut pas être modifié'); END;
-CREATE TRIGGER IF NOT EXISTS historique_correction_sans_suppression BEFORE DELETE ON historique_correction
+CREATE TRIGGER IF NOT EXISTS correction_sans_suppression BEFORE DELETE ON correction
 BEGIN SELECT RAISE(ABORT, 'L''historique des corrections ne peut pas être supprimé'); END;
-CREATE TRIGGER IF NOT EXISTS historique_action_sans_modification BEFORE UPDATE ON historique_action
+CREATE TRIGGER IF NOT EXISTS procesverbal_sans_modification BEFORE UPDATE ON procesverbal
+BEGIN SELECT RAISE(ABORT, 'Un procès-verbal ne peut pas être modifié'); END;
+CREATE TRIGGER IF NOT EXISTS procesverbal_sans_suppression BEFORE DELETE ON procesverbal
+BEGIN SELECT RAISE(ABORT, 'Un procès-verbal ne peut pas être supprimé'); END;
+CREATE TRIGGER IF NOT EXISTS historiqueaction_sans_modification BEFORE UPDATE ON historiqueaction
 BEGIN SELECT RAISE(ABORT, 'L''historique des actions ne peut pas être modifié'); END;
-CREATE TRIGGER IF NOT EXISTS historique_action_sans_suppression BEFORE DELETE ON historique_action
+CREATE TRIGGER IF NOT EXISTS historiqueaction_sans_suppression BEFORE DELETE ON historiqueaction
 BEGIN SELECT RAISE(ABORT, 'L''historique des actions ne peut pas être supprimé'); END;
-
--- ---------- Serveur local : présences en temps réel (EF-09 à EF-18) ----------
--- Une séance de l'emploi du temps est hebdomadaire ; seance_jour en est l'occurrence datée.
-CREATE TABLE IF NOT EXISTS seance_jour (
-    seance_id             INTEGER NOT NULL REFERENCES seance(id) ON DELETE CASCADE,
-    date_seance           TEXT NOT NULL,       -- 'YYYY-MM-DD'
-    enseignant_arrive_le  TEXT,                -- premier badgeage d'entrée de l'enseignant
-    etat                  TEXT NOT NULL DEFAULT 'normale' CHECK (etat IN ('normale','enseignant_absent')),
-    PRIMARY KEY (seance_id, date_seance)
-);
-
--- Badgeages des étudiants : une ligne par étudiant et par séance datée (RG-06 : pas de doublon).
--- Modifiable : l'enseignant corrige le statut (EF-14), la correction est historisée dans historique_correction.
-CREATE TABLE IF NOT EXISTS pointage (
-    seance_id    INTEGER NOT NULL,
-    date_seance  TEXT NOT NULL,
-    etudiant_id  INTEGER NOT NULL REFERENCES etudiant(id) ON DELETE CASCADE,
-    entree       TEXT,                         -- NULL : absent
-    sortie       TEXT,
-    statut       TEXT NOT NULL CHECK (statut IN ('present','en_retard','absent','sortie_non_badgee')),
-    PRIMARY KEY (seance_id, date_seance, etudiant_id),
-    FOREIGN KEY (seance_id, date_seance) REFERENCES seance_jour(seance_id, date_seance) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_pointage_etudiant ON pointage(etudiant_id, date_seance);
-
--- Notifications pour le responsable du département (EF-16, EF-17, EF-18) ; une seule par séance et par type.
-CREATE TABLE IF NOT EXISTS notification (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    horodatage   TEXT NOT NULL,
-    type         TEXT NOT NULL CHECK (type IN ('enseignant_absent','pv_absence_collective')),
-    seance_id    INTEGER,
-    date_seance  TEXT NOT NULL,
-    message      TEXT NOT NULL,
-    lue          INTEGER NOT NULL DEFAULT 0 CHECK (lue IN (0, 1)),
-    UNIQUE (type, seance_id, date_seance)
-);
-
--- PV d'absence collective (EF-17, RG-10). Libellés copiés : le PV reste lisible si la séance change. RG-14 : immuable.
-CREATE TABLE IF NOT EXISTS pv_absence (
-    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
-    horodatage            TEXT NOT NULL,
-    seance_id             INTEGER NOT NULL,
-    date_seance           TEXT NOT NULL,
-    seance                TEXT NOT NULL,       -- « Matière TYPE, Lundi 08:00-09:30 »
-    enseignant            TEXT NOT NULL,
-    groupe                TEXT NOT NULL,
-    salle                 TEXT NOT NULL,
-    enseignant_arrive_le  TEXT NOT NULL,
-    effectif              INTEGER NOT NULL,    -- étudiants attendus
-    UNIQUE (seance_id, date_seance)
-);
-CREATE TRIGGER IF NOT EXISTS pv_absence_sans_modification BEFORE UPDATE ON pv_absence
-BEGIN SELECT RAISE(ABORT, 'Un PV d''absence ne peut pas être modifié'); END;
-CREATE TRIGGER IF NOT EXISTS pv_absence_sans_suppression BEFORE DELETE ON pv_absence
-BEGIN SELECT RAISE(ABORT, 'Un PV d''absence ne peut pas être supprimé'); END;

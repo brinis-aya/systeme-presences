@@ -31,24 +31,26 @@ class AuthentificationAdminService:
         if ligne is None:
             return None
         maintenant = self._horloge()
-        if ligne["bloque_jusqu_a"]:
-            fin = datetime.strptime(ligne["bloque_jusqu_a"], FORMAT)
+        if ligne["dateblocage"]:
+            fin = datetime.strptime(ligne["dateblocage"], FORMAT) + DUREE_BLOCAGE
             if maintenant < fin:
                 raise CompteBloque(math.ceil((fin - maintenant).total_seconds() / 60))
-        if not verifier_mot_de_passe(mot_de_passe, ligne["mot_de_passe"]):
-            echecs = ligne["echecs_connexion"] + 1
-            if echecs >= MAX_ECHECS:
-                self._repo.enregistrer_echec(ligne["id"], 0, (maintenant + DUREE_BLOCAGE).strftime(FORMAT))
-                raise CompteBloque(int(DUREE_BLOCAGE.total_seconds() // 60))
-            self._repo.enregistrer_echec(ligne["id"], echecs, None)
-            return None
         compte = CompteAdministrateur(ligne["id"], ligne["username"], ligne["nom"], ligne["prenom"], ligne["email"])
+        if not verifier_mot_de_passe(mot_de_passe, ligne["mot_de_passe"]):
+            echecs = ligne["tentativesechouees"] + 1
+            if echecs >= MAX_ECHECS:
+                self._repo.enregistrer_echec(compte, 0, maintenant.strftime(FORMAT))
+                raise CompteBloque(int(DUREE_BLOCAGE.total_seconds() // 60))
+            self._repo.enregistrer_echec(compte, echecs, None)
+            return None
         nouveau = hacher_mot_de_passe(mot_de_passe) if doit_etre_rehache(ligne["mot_de_passe"]) else None
         self._repo.enregistrer_succes(compte, nouveau)
         return compte
 
-    def creer_compte(self, username: str, mot_de_passe: str) -> int:
-        username = username.strip()
-        if not username or not mot_de_passe:
-            raise ValueError("Identifiant et mot de passe obligatoires.")
-        return self._repo.creer(username, hacher_mot_de_passe(mot_de_passe))
+    def creer_compte(self, username: str, mot_de_passe: str, nom: str, prenom: str, email: str) -> int:
+        username, email = username.strip(), email.strip().lower()
+        if not all((username, mot_de_passe, nom, prenom, email)):
+            raise ValueError("Identifiant, mot de passe, nom, prénom et e-mail obligatoires.")
+        if self._repo.existant(username, email):
+            raise ValueError("Identifiant ou e-mail déjà utilisé.")
+        return self._repo.creer(username, hacher_mot_de_passe(mot_de_passe), nom, prenom, email)
