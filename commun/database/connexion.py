@@ -46,7 +46,8 @@ def exiger_format_courant() -> None:
     connexion = connecter()
     try:
         if est_ancien_format(connexion):
-            raise SystemExit(f"La base {chemin_base()} est à l'ancien format. Convertissez-la (une sauvegarde est faite d'abord) :\n"
-                             "  python -m commun.database.mise_a_jour")
+            raise SystemExit(f"La base {chemin_base()} est à l'ancien format. Convertissez-la, une seule fois "
+                             "(une sauvegarde est faite d'abord), avec le premier jour des cours et le nombre de semaines :\n"
+                             f'  python -m commun.database.mise_a_jour --chemin "{chemin_base()}" --du AAAA-MM-JJ --semaines N')
     finally:
         connexion.close()

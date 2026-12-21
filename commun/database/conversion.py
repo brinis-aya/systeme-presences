@@ -135,16 +135,18 @@ class Conversion:
                             [(r["id"], r["identifiant"], r["description"], "ACTIF" if r["actif"] else "DESACTIVE", r["cle_hash"], r["salle_id"])
                              for r in self.lire("point_controle")])
         vus: set[str] = set()
-        doublons = 0
+        doublons = motifs = 0
         for r in sorted(self.lire("badge"), key=lambda r: (-r["actif"], -r["id"])):        # le badge actif, sinon le plus récent
             if r["uid"] in vus:
                 doublons += 1
                 continue
             vus.add(r["uid"])
+            motifs += bool(r["motif_desactivation"])
             porteur = next(self.personnes[t, r[f"{t}_id"]] for t in ("etudiant", "enseignant", "agent") if r[f"{t}_id"] is not None)
             self.cx.execute("INSERT INTO badge(idbadge, uid, dateattribution, datedesactivation, statut, idpersonne) VALUES (?, ?, ?, ?, ?, ?)",
                             (r["id"], r["uid"], r["associe_le"][:10], (r["desactive_le"] or "")[:10] or None,
                              "ACTIF" if r["actif"] else "DESACTIVE", porteur))
+        self.perdus("badge (motif de désactivation)", motifs, "colonne absente du nouveau schéma")
         self.perdus("badge", doublons, "même UID : une seule personne par badge dans le nouveau schéma")
 
     def _dates(self, seance: sqlite3.Row) -> set[str]:
@@ -195,6 +197,7 @@ class Conversion:
             id_ = self.seances[r["seance_id"], self._date_rapport(r, hebdomadaires[r["seance_id"]])]
             self.cx.execute("UPDATE seance SET etat = 'TERMINEE' WHERE idseance = ? AND etat = 'PLANIFIEE'", (id_,))
             ignorees += not self.cx.execute(ajouter, (None, None, None, STATUTS[p["statut"]], self.personnes["etudiant", p["etudiant_id"]], id_)).rowcount
+        self.perdus("rapport (code, nom, statut)", len(rapports), "le nouveau schéma ne garde que la séance et ses présences")
         self.perdus("presence", ignorees, "rapport sans séance, ou étudiant déjà compté pour cette séance")
 
     def journaux(self) -> None:
@@ -211,7 +214,7 @@ class Conversion:
 
         salles = {r["id"] for r in self.lire("salle")}
         points = {r["id"] for r in self.lire("point_controle")}
-        badges = {r["uid"]: r["idbadge"] for r in self.cx.execute("SELECT uid, idbadge FROM badge")}
+        badges = {(r["uid"], r["idpersonne"]): r["idbadge"] for r in self.cx.execute("SELECT uid, idpersonne, idbadge FROM badge")}
         ignorees = 0
         for r in self.lire("journal_acces"):
             motif = MOTIFS.get(r["motif"]) if r["decision"] == "refuse" else None
@@ -220,7 +223,9 @@ class Conversion:
                 ignorees += 1
                 continue
             self.cx.execute("INSERT INTO tentativeacces(uid, dateheure, decision, motif, idbadge, idsalle, idpoint) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                            (r["uid"], r["horodatage"], r["decision"].upper(), motif, badges.get(r["uid"]), r["salle_id"], r["point_controle_id"]))
+                            (r["uid"], r["horodatage"], r["decision"].upper(), motif,
+                             badges.get((r["uid"], self.personnes.get((r["type_personne"], r["personne_id"])))),     # UID réattribué : pas au nouveau porteur
+                             r["salle_id"], r["point_controle_id"]))
         self.perdus("journal_acces", ignorees, "sorties, ou salle / point supprimé : non représentables")
 
         ignorees = 0

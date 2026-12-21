@@ -38,9 +38,10 @@ def ancienne(tmp_path):
         INSERT INTO rapport(id,code,nom,date_saisie,statut,seance_id,matiere_id,liste_id) VALUES (1,'R1','R','2026-12-09 10:00:00','SAISI_SEMAINE',4,1,7);
         INSERT INTO presence VALUES (1,1,'present'),(1,3,'absent');
         INSERT INTO historique_action(horodatage,role,acteur_id,acteur,action,objet,detail) VALUES ('2026-12-01 09:00:00','administrateur',1,'admin','création','salle','S2');
-        INSERT INTO journal_acces(horodatage,uid,salle_id,salle,point_controle_id,sens,decision,motif) VALUES
-          ('2026-12-15 08:20:00','AA',1,'S1',5,'entree','autorise','En retard'),('2026-12-15 08:21:00','ZZ',1,'S1',5,'entree','refuse','Carte invalide'),
-          ('2026-12-15 09:30:00','AA',1,'S1',5,'sortie','autorise','Sortie');
+        INSERT INTO journal_acces(horodatage,uid,type_personne,personne_id,salle_id,salle,point_controle_id,sens,decision,motif) VALUES
+          ('2026-12-15 08:20:00','AA','etudiant',1,1,'S1',5,'entree','autorise','En retard'),('2026-12-15 08:20:30','AA','enseignant',1,1,'S1',5,'entree','autorise',NULL),
+          ('2026-12-15 08:21:00','ZZ',NULL,NULL,1,'S1',5,'entree','refuse','Carte invalide'),
+          ('2026-12-15 09:30:00','AA','enseignant',1,1,'S1',5,'sortie','autorise','Sortie');
         INSERT INTO historique_correction(horodatage,enseignant_id,auteur,seance_id,date_seance,etudiant_id,ancien_statut,nouveau_statut,motif)
           VALUES ('2026-12-16 09:00:00',1,'B A',4,'2026-12-15',1,'absent','en_retard','oubli');
         INSERT INTO notification(horodatage,type,message,seance_id,date_seance) VALUES ('2026-12-15 08:30:00','enseignant_absent','msg',4,'2026-12-15');
@@ -75,11 +76,12 @@ def test_conversion_complete(ancienne):
     assert lignes(ancienne, "SELECT s.date, e.matricule, pr.statut, pr.dureeeffective FROM presence pr JOIN seance s USING(idseance) "
                             "JOIN etudiant e ON e.idpersonne = pr.idetudiant ORDER BY 1, 2") == [
         ("2026-12-08", "001", "PRESENT", None), ("2026-12-08", "003", "ABSENT", None), ("2026-12-15", "001", "EN_RETARD", "01:10:00")]
-    assert lignes(ancienne, "SELECT decision, motif FROM tentativeacces ORDER BY idacces") == [("AUTORISE", None), ("REFUSE", "CARTE_INVALIDE")]
+    assert lignes(ancienne, "SELECT decision, motif, idbadge IS NOT NULL FROM tentativeacces ORDER BY idacces") == [
+        ("AUTORISE", None, 0), ("AUTORISE", None, 1), ("REFUSE", "CARTE_INVALIDE", 0)]                    # AA était alors à l'étudiant
     assert lignes(ancienne, "SELECT u.login, h.action, h.detail FROM historiqueaction h JOIN utilisateur u ON u.idpersonne = h.idutilisateur") == [("admin", "création : salle", "S2")]
     assert lignes(ancienne, "SELECT ancienstatut, nouveaustatut FROM correction") == [("ABSENT", "EN_RETARD")]
     assert lignes(ancienne, "SELECT type, contenu FROM notification") == [("ENSEIGNANT_ABSENT", "msg")]
-    for attendu in ("« admin_responsable »", "salle « S1 »", "« L1 ia (à affecter) »", "fonction", "badge : 1 ligne", "journal_acces : 1 ligne",
+    for attendu in ("« admin_responsable »", "salle « S1 »", "« L1 ia (à affecter) »", "fonction", "rapport (code, nom, statut) : 1 ligne", "badge : 1 ligne", "journal_acces : 1 ligne",
                     "note_perso : 2 ligne", "sans mot de passe", "sans e-mail"):
         assert attendu in texte, attendu
 
@@ -90,7 +92,8 @@ def test_relance_sans_effet_et_complements_remis(ancienne):
     cx.execute("DROP TRIGGER correction_sans_suppression")
     cx.commit()
     avant = cx.execute("SELECT COUNT(*) FROM seance").fetchone()[0]
-    assert "déjà au format courant" in mise_a_jour.mettre_a_jour(ancienne)[0]
+    assert len(mise_a_jour.mettre_a_jour(ancienne)) == 1
+    assert "ignorés" in mise_a_jour.mettre_a_jour(ancienne, semaines=14)[1]
     assert cx.execute("SELECT COUNT(*) FROM seance").fetchone()[0] == avant
     assert cx.execute("SELECT 1 FROM sqlite_master WHERE name = 'correction_sans_suppression'").fetchone()
     cx.close()

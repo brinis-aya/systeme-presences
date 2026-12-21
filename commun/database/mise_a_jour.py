@@ -54,7 +54,7 @@ def convertir(chemin: Path, *, du: date | None = None, semaines: int = 1) -> lis
     return compte_rendu
 
 
-def mettre_a_jour(chemin: Path, *, du: date | None = None, semaines: int = 1) -> list[str]:
+def mettre_a_jour(chemin: Path, *, du: date | None = None, semaines: int | None = None) -> list[str]:
     cx = connecter(chemin)
     try:
         ancienne = est_ancien_format(cx)
@@ -62,7 +62,11 @@ def mettre_a_jour(chemin: Path, *, du: date | None = None, semaines: int = 1) ->
             completer(cx)
     finally:
         cx.close()
-    return convertir(chemin, du=du, semaines=semaines) if ancienne else ["Base déjà au format courant : index et déclencheurs vérifiés."]
+    if ancienne:
+        return convertir(chemin, du=du, semaines=semaines or 1)
+    ignorees = ["ATTENTION --du et --semaines ignorés : la conversion ne se fait qu'une fois. Pour la refaire, remettez d'abord en place "
+                "la sauvegarde faite avant la conversion."] if du or semaines else []
+    return ["Base déjà au format courant : index et déclencheurs vérifiés."] + ignorees
 
 
 def _creer_admin(chemin: Path, login: str) -> None:
@@ -83,7 +87,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Met à jour la base des présences vers le schéma courant.")
     p.add_argument("--chemin", help="Base à mettre à jour (défaut : data/presences.db)")
     p.add_argument("--du", type=date.fromisoformat, help="premier jour des séances datées (AAAA-MM-JJ, défaut : aujourd'hui)")
-    p.add_argument("--semaines", type=int, default=1, help="nombre de semaines de séances à créer (défaut : 1)")
+    p.add_argument("--semaines", type=int, help="nombre de semaines de séances à créer (défaut : 1)")
     p.add_argument("--creer-admin", metavar="IDENTIFIANT", help="crée ensuite un compte administrateur (informations demandées)")
     a = p.parse_args()
     chemin = Path(a.chemin) if a.chemin else chemin_base()

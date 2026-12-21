@@ -13,7 +13,7 @@ tests/
 ## Commandes
     pip install -r requirements.txt
     python -m commun.database.init_db          # crée data/presences.db (refuse d'écraser)
-    python -m commun.database.mise_a_jour      # convertit une base à l'ancien format (sauvegarde d'abord)
+    python -m commun.database.mise_a_jour --du AAAA-MM-JJ --semaines N   # convertit une base à l'ancien format, une seule fois (sauvegarde d'abord)
     python -m pytest -q                        # tests du schéma
 
 Variable `PRESENCES_DB` : chemin alternatif de la base (les deux applications doivent pointer vers le même fichier).
@@ -59,7 +59,7 @@ Export Excel / PDF sur les listes. Blocage 5 échecs → 15 min, session expiré
 
 ## Serveur local et simulateur RFID (port 8552)
     $env:PRESENCES_DB = "$env:TEMP\essai.db"     # toujours une copie : passages et PV sont définitifs
-    python -m commun.database.mise_a_jour          # seulement si la copie est à l'ancien format
+    python -m commun.database.mise_a_jour --chemin "$env:TEMP\essai.db" --du 2026-12-20 --semaines 4   # seulement si la copie est à l'ancien format
     python -m serveur_local.simulateur             # http://127.0.0.1:8552
 
 Le simulateur est un point de contrôle virtuel : choisir le point (créé dans l'espace Administrateur), le lecteur
