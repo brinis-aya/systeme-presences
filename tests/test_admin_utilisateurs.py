@@ -135,3 +135,13 @@ def test_ecran_onglets_et_creation(s, jeu):
     assert "Mot de passe provisoire" in page.dialogue.content.value          # affiché une seule fois, dans une fenêtre
     e.choisir("responsables")
     assert e.ecran.config.nom == "Responsables du département"
+
+
+def test_nouvel_enseignant_se_connecte_avec_l_identifiant_tel_que_saisi(s, jeu):
+    from app_enseignant.services.authentification_service import AuthentificationService as ConnexionEnseignant
+    from commun.repositories.enseignant_repository import EnseignantRepository
+
+    mdp = provisoire(s.enregistrer_enseignant(ADMIN, None, {"nom": "Kaci", "prenom": "Sara", "email": "k@x.dz", "username": "SKaci"}))
+    connexion = ConnexionEnseignant(EnseignantRepository(fabrique(jeu)))
+    assert connexion.authentifier("SKaci", mdp)["username"] == connexion.authentifier("skaci", mdp)["username"] == "skaci"
+    assert connexion.authentifier("SKaci", mdp + "x") is None

@@ -21,12 +21,12 @@ def creer_utilisateur(cx: sqlite3.Connection, login: str, mot_de_passe_hache: st
 
 
 class CompteRepository(Depot):
-    def trouver(self, role: str, login: str) -> sqlite3.Row | None:
-        """Compte actif de ce rôle (recherche exacte, sensible à la casse) ; un compte supprimé est introuvable."""
+    def trouver(self, role: str, login: str, *, ignorer_casse: bool = False) -> sqlite3.Row | None:
+        """Compte actif de ce rôle (recherche exacte, sensible à la casse par défaut) ; un compte supprimé est introuvable."""
         return self._un(f"""SELECT u.idpersonne AS id, u.login AS username, u.motdepassehash AS mot_de_passe, p.nom, p.prenom, p.email,
                                    u.tentativesechouees, u.dateblocage
                             FROM utilisateur u JOIN personne p USING(idpersonne) JOIN {TABLES_ROLE[role]} r USING(idpersonne)
-                            WHERE u.login = ? AND u.statut = 'ACTIF'""", (login,))
+                            WHERE u.login = ? {"COLLATE NOCASE" if ignorer_casse else ""} AND u.statut = 'ACTIF'""", (login,))
 
     def existant(self, login: str, email: str | None, sauf_id: int | None = None) -> sqlite3.Row | None:
         """Personne, tous rôles confondus et comptes supprimés compris, qui a déjà cet identifiant ou cet e-mail."""
