@@ -85,15 +85,22 @@ def test_ecran_rafraichi_apres_correction(service):
     from app_enseignant.views.fiche_presence_view import FichePresenceView
     from tests.outils_ui import FaussePage
 
+    suivis = {}          # contrôles dont Flet accepte les événements (même calcul que Session.patch_control)
+
     def envoi(ancien):
-        patch = ObjectPatch.from_diff(ancien, vue.racine, control_cls=BaseControl)[0].to_message()
-        return msgpack.packb(patch, default=configure_encode_object_for_msgpack(BaseControl)).decode("utf-8", "replace")
+        patch, ajoutes, retires = ObjectPatch.from_diff(ancien, vue.racine, control_cls=BaseControl)
+        for c in retires:
+            suivis.pop(c._i, None)
+        suivis.update({c._i: c for c in ajoutes})
+        return msgpack.packb(patch.to_message(), default=configure_encode_object_for_msgpack(BaseControl)
+                             ).decode("utf-8", "replace")
 
     vue = FichePresenceView(FaussePage(), 1, 1)
     envoi(None)
     service.modifier_presence(1, 1, 4, "retard", 1, minutes_retard=7, motif="Vérification")
     vue._recharger()
     assert "7 min" in envoi(vue.racine)
+    assert suivis.get(vue.recherche._i) is vue.recherche       # sinon la saisie dans la recherche est ignorée
 
     vue.recherche.value = "introuvable"
     vue._actualiser_tableau()

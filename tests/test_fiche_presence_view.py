@@ -232,7 +232,7 @@ def test_peu_de_dates_totaux_colles_beaucoup_de_dates_defilement(base):
 
 def test_un_seul_en_tete_titre_recherche_et_boutons(base):
     page, v = vue(largeur=1400)
-    entete = par_cle(v.racine, "titre-fiche")
+    entete = v.contenu.controls[0]
     assert isinstance(entete, ft.Row)
     for cle in ("recherche-fiche", "historique", "export-excel", "export-pdf", "ajouter-seance-du-jour"):
         assert par_cle(entete, cle) is not None
@@ -245,6 +245,6 @@ def test_un_seul_en_tete_titre_recherche_et_boutons(base):
 
 def test_ecran_etroit_deux_lignes(base):
     page, v = vue(largeur=500)
-    entete = par_cle(v.racine, "titre-fiche")
+    entete = v.contenu.controls[0]
     assert isinstance(entete, ft.Column) and len(entete.controls) == 2
     assert par_cle(entete.controls[1], "recherche-fiche") is not None

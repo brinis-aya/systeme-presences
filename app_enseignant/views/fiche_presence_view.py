@@ -144,6 +144,8 @@ class FichePresenceView:
             ]
             return
 
+        # Pas de clé sur l'en-tête ni sur la section : ils sont reconstruits autour de contrôles réutilisés (recherche,
+        # zone_tableau), et Flet ne suivrait plus ces contrôles après un rechargement.
         self.contenu.controls = [
             self._entete_fiche(self.fiche),
             self.bandeau,
@@ -153,7 +155,6 @@ class FichePresenceView:
                 self.zone_tableau,
                 detail=f"{len(self.fiche.colonnes)} date(s)",
                 couleur=Couleurs.PRIMAIRE,
-                # pas de `cle` : avec une clé, Flet ignore les changements de zone_tableau (réutilisée) au rechargement
             ),
         ]
         self._actualiser_tableau()
@@ -170,7 +171,7 @@ class FichePresenceView:
         large = (self._largeur_contenu() or 1200) >= 900
         titre: list[ft.Control] = self._elements_titre(fiche, expand=2 if large else True)
         if fiche is None:
-            return ft.Row(key="titre-fiche", spacing=Espaces.M, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            return ft.Row(spacing=Espaces.M, vertical_alignment=ft.CrossAxisAlignment.CENTER,
                           controls=titre)
 
         self.recherche.expand = 3 if large else True
@@ -183,9 +184,9 @@ class FichePresenceView:
                                lambda e: self._demander_seance_du_jour()),
         ]
         if large:
-            return ft.Row(key="titre-fiche", spacing=Espaces.M, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            return ft.Row(spacing=Espaces.M, vertical_alignment=ft.CrossAxisAlignment.CENTER,
                           controls=[*titre, *outils])
-        return ft.Column(key="titre-fiche", spacing=Espaces.M, controls=[
+        return ft.Column(spacing=Espaces.M, controls=[
             ft.Row(spacing=Espaces.M, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=titre),
             ft.Row(spacing=Espaces.S, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=outils),
         ])
