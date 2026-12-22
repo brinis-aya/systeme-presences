@@ -153,7 +153,7 @@ class FichePresenceView:
                 self.zone_tableau,
                 detail=f"{len(self.fiche.colonnes)} date(s)",
                 couleur=Couleurs.PRIMAIRE,
-                cle="section-fiche",
+                # pas de `cle` : avec une clé, Flet ignore les changements de zone_tableau (réutilisée) au rechargement
             ),
         ]
         self._actualiser_tableau()

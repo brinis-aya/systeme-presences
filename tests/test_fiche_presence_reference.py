@@ -73,3 +73,28 @@ def test_aucun_changement(service):
 def test_taux(service):
     fiche = service.obtenir_fiche(1, 1)
     assert sorted(l.taux_presence for l in fiche.lignes) == [0.0, 100.0, 100.0]
+
+
+def test_ecran_rafraichi_apres_correction(service):
+    """Ce que Flet envoie vraiment au navigateur : le tableau change après une correction, puis la recherche marche."""
+    import msgpack
+    from flet.controls.base_control import BaseControl
+    from flet.controls.object_patch import ObjectPatch
+    from flet.messaging.protocol import configure_encode_object_for_msgpack
+
+    from app_enseignant.views.fiche_presence_view import FichePresenceView
+    from tests.outils_ui import FaussePage
+
+    def envoi(ancien):
+        patch = ObjectPatch.from_diff(ancien, vue.racine, control_cls=BaseControl)[0].to_message()
+        return msgpack.packb(patch, default=configure_encode_object_for_msgpack(BaseControl)).decode("utf-8", "replace")
+
+    vue = FichePresenceView(FaussePage(), 1, 1)
+    envoi(None)
+    service.modifier_presence(1, 1, 4, "retard", 1, minutes_retard=7, motif="Vérification")
+    vue._recharger()
+    assert "7 min" in envoi(vue.racine)
+
+    vue.recherche.value = "introuvable"
+    vue._actualiser_tableau()
+    assert "Aucun étudiant" in envoi(vue.racine)
