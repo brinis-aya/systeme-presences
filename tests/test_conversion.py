@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from commun.database import conversion, mise_a_jour
-from commun.database.connexion import CHEMIN_PAR_DEFAUT, connecter, est_ancien_format, exiger_format_courant
+from commun.database.connexion import CHEMIN_PAR_DEFAUT, connecter, est_ancien_format, exiger_format_courant, minutes_manquantes
 from commun.database.init_db import creer_base
 from commun.database.migration.importer import SCHEMA_V1
 
@@ -140,3 +140,18 @@ def test_conversion_de_la_base_reelle_sur_une_copie(tmp_path):
     mise_a_jour.mettre_a_jour(copie)
     assert compter() == avant
     assert lignes(copie, "PRAGMA integrity_check") == [("ok",)] and lignes(copie, "PRAGMA foreign_key_check") == []
+
+
+def test_colonnes_de_correction_ajoutees_une_seule_fois(tmp_path):
+    """Base convertie avant l'ajout des minutes de correction : complétée sans perte, rejouable."""
+    chemin = creer_base(tmp_path / "base.db")
+    cx = connecter(chemin)
+    cx.executescript("DROP TABLE correction; CREATE TABLE correction (idcorrection INTEGER PRIMARY KEY, idpresence INTEGER);")
+    cx.execute("INSERT INTO matiere VALUES (1, 'Algo')")
+    cx.commit()
+    assert minutes_manquantes(cx) == ["ancienminutes", "nouveauminutes"]
+    for _ in range(2):
+        mise_a_jour.mettre_a_jour(chemin)
+        assert minutes_manquantes(cx) == []
+    assert cx.execute("SELECT nom FROM matiere").fetchone()[0] == "Algo"
+    cx.close()

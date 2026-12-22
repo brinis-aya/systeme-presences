@@ -158,7 +158,10 @@ CREATE TABLE correction (
                    CHECK (nouveaustatut IN ('PRESENT', 'EN_RETARD', 'ABSENT', 'SORTIE_NON_BADGEE')),
     motif          TEXT NOT NULL,           -- obligatoire (RG-08)
     idpresence     INTEGER NOT NULL REFERENCES presence(idpresence),
-    idenseignant   INTEGER NOT NULL REFERENCES enseignant(idpersonne)
+    idenseignant   INTEGER NOT NULL REFERENCES enseignant(idpersonne),
+    -- minutes de retard saisies par l'enseignant (ajout au schéma d'origine, vide si le statut n'est pas EN_RETARD)
+    ancienminutes  INTEGER CHECK (ancienminutes >= 0),
+    nouveauminutes INTEGER CHECK (nouveauminutes >= 0)
 );
 
 -- tentativeacces : toute tentative, y compris carte inconnue (idbadge vide) ou cours non programmé (idseance vide)
@@ -225,7 +228,7 @@ JOIN specialite s ON s.idspecialite = l.idspecialite;
 
 
 -- ==== COMPLEMENTS (idempotent) ====
--- Règles que l'en-tête laisse aux déclencheurs. Aucune table ni colonne en plus. Rejoué par
+-- Règles que l'en-tête laisse aux déclencheurs. Rejoué par
 -- `python -m commun.database.mise_a_jour` : uniquement des CREATE ... IF NOT EXISTS.
 
 -- RG-01 / conflit 10 : une personne a au plus un badge actif

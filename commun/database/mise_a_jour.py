@@ -3,7 +3,7 @@
 Usage :  python -m commun.database.mise_a_jour [--chemin FICHIER] [--du AAAA-MM-JJ] [--semaines N] [--creer-admin IDENTIFIANT]
 
 Base à l'ancien format : convertie dans un fichier neuf (voir conversion.py), vérifiée, puis mise à la place de l'ancienne.
-Base au format courant : seuls les index et déclencheurs manquants sont ajoutés. Une sauvegarde est faite dans tous les cas.
+Base au format courant : seuls les colonnes, index et déclencheurs manquants sont ajoutés. Une sauvegarde est faite dans tous les cas.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from commun.database.connexion import chemin_base, connecter, est_ancien_format
+from commun.database.connexion import chemin_base, connecter, est_ancien_format, minutes_manquantes
 from commun.database.conversion import Conversion
 from commun.database.init_db import SCHEMA, creer_base
 
@@ -22,7 +22,10 @@ MARQUEUR = "-- ==== COMPLEMENTS (idempotent) ===="
 
 
 def completer(connexion: sqlite3.Connection) -> None:
-    """Rejoue les index et déclencheurs de schema.sql (CREATE ... IF NOT EXISTS)."""
+    """Ajoute les colonnes de correction manquantes, puis rejoue les index et déclencheurs de schema.sql."""
+    with connexion:
+        for colonne in minutes_manquantes(connexion):
+            connexion.execute(f"ALTER TABLE correction ADD COLUMN {colonne} INTEGER CHECK ({colonne} >= 0)")
     connexion.executescript("BEGIN;\n" + SCHEMA.read_text(encoding="utf-8").split(MARQUEUR, 1)[1] + "\nCOMMIT;")
 
 
@@ -66,7 +69,7 @@ def mettre_a_jour(chemin: Path, *, du: date | None = None, semaines: int | None 
         return convertir(chemin, du=du, semaines=semaines or 1)
     ignorees = ["ATTENTION --du et --semaines ignorés : la conversion ne se fait qu'une fois. Pour la refaire, remettez d'abord en place "
                 "la sauvegarde faite avant la conversion."] if du or semaines else []
-    return ["Base déjà au format courant : index et déclencheurs vérifiés."] + ignorees
+    return ["Base déjà au format courant : colonnes, index et déclencheurs vérifiés."] + ignorees
 
 
 def _creer_admin(chemin: Path, login: str) -> None:

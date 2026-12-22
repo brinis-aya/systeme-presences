@@ -57,6 +57,14 @@ Export Excel / PDF sur les listes. Blocage 5 échecs → 15 min, session expiré
 - `SalleService.verifier_point(identifiant, cle)` vérifie la clé d'un équipement (ES-06) ; `tracer()` (`historique_repository`) trace une action
   dans la même transaction.
 
+## Application Enseignant (web, port 8553)
+
+    python -m pip install -r requirements.txt      # reportlab en plus, pour les exports PDF
+    python -m app_enseignant.main
+
+La connexion utilise le compte créé par l'administrateur (page Utilisateurs, onglet Enseignants). Sur une base convertie avant
+l'ajout des minutes de correction, l'application demande de relancer une fois `python -m commun.database.mise_a_jour`.
+
 ## Serveur local et simulateur RFID (port 8552)
     $env:PRESENCES_DB = "$env:TEMP\essai.db"     # toujours une copie : passages et PV sont définitifs
     python -m commun.database.mise_a_jour --chemin "$env:TEMP\essai.db" --du 2026-12-20 --semaines 4   # seulement si la copie est à l'ancien format

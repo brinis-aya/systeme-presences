@@ -18,6 +18,8 @@ pytest.importorskip("websockets")
 pytest.importorskip("msgpack")
 from commun.database.connexion import CHEMIN_PAR_DEFAUT, RACINE, connecter  # noqa: E402
 from commun.database.mise_a_jour import mettre_a_jour  # noqa: E402
+from commun.repositories.responsable_repository import ResponsableRepository  # noqa: E402
+from commun.utils.securite import hacher_mot_de_passe  # noqa: E402
 from tests.client_web import ouvrir  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not CHEMIN_PAR_DEFAUT.exists(), reason="data/presences.db absente")
@@ -30,6 +32,8 @@ def serveur(tmp_path_factory):
     mettre_a_jour(copie)
     cx = connecter(copie)                          # la conversion a pu renommer le responsable (même identifiant que l'administrateur)
     cx.execute("UPDATE utilisateur SET login = 'autre' WHERE login = 'admin' AND idpersonne NOT IN (SELECT idpersonne FROM responsabledepartement)")
+    cx.commit()
+    ResponsableRepository(lambda: connecter(copie)).creer_si_aucun("admin", hacher_mot_de_passe("admin"))
     cx.execute("UPDATE utilisateur SET login = 'admin' WHERE idpersonne = (SELECT MIN(idpersonne) FROM responsabledepartement)")
     cx.execute("UPDATE personne SET nom = 'admin' WHERE idpersonne = (SELECT MIN(idpersonne) FROM responsabledepartement)")
     cx.commit()

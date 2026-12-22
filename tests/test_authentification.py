@@ -91,6 +91,7 @@ def test_connexion_sur_la_base_migree(tmp_path):
     copie = tmp_path / "copie.db"
     shutil.copy(CHEMIN_PAR_DEFAUT, copie)
     mettre_a_jour(copie)
+    ResponsableRepository(lambda: connecter(copie)).creer_si_aucun("responsable", hacher_mot_de_passe("admin"))
     login = connecter(copie).execute("SELECT login FROM utilisateur JOIN responsabledepartement USING(idpersonne)").fetchone()[0]
     c = ConnexionController(AuthentificationService(ResponsableRepository(lambda: connecter(copie))))
     assert c.valider(login, "admin").reussi

@@ -13,24 +13,49 @@ def champ_texte(
     mot_de_passe: bool = False, on_submit: Callable | None = None,
     on_change: Callable | None = None, autofocus: bool = False,
 ) -> ft.Column:
-    """Champ au style Java : étiquette au-dessus, champ arrondi dessous.
-
-    Le TextField est accessible par `.data` (ex. `bloc.data.value`).
-    """
+    """Champ au style Java : étiquette au-dessus, champ arrondi dessous."""
     champ = ft.TextField(
-        hint_text=indication, prefix_icon=icone, password=mot_de_passe, can_reveal_password=mot_de_passe,
-        on_submit=on_submit, on_change=on_change, autofocus=autofocus,
-        border_radius=Rayons.PETIT + 2, border_color=Couleurs.BORDURE, focused_border_color=Couleurs.PRIMAIRE,
-        focused_border_width=2, filled=True, bgcolor=Couleurs.FOND, text_size=14,
-        content_padding=ft.Padding.symmetric(horizontal=14, vertical=14), cursor_color=Couleurs.PRIMAIRE,
-        hint_style=ft.TextStyle(color=Couleurs.TEXTE_DOUX),
+        hint_text=indication,
+        prefix_icon=icone,
+        password=mot_de_passe,
+        can_reveal_password=mot_de_passe,
+        on_submit=on_submit,
+        on_change=on_change,
+        autofocus=autofocus,
+
+        # Couleurs
+        color="#202124",
+        text_style=ft.TextStyle(color="#202124", size=14),
+        bgcolor="#FFFFFF",
+        filled=True,
+        hint_style=ft.TextStyle(color="#777777"),
+        cursor_color=Couleurs.PRIMAIRE,
+
+        # Bordures
+        border=ft.OutlineInputBorder(
+            border_radius=Rayons.PETIT + 2,
+            side=ft.BorderSide(color=Couleurs.BORDURE, width=1),
+        ),
+
+        content_padding=ft.Padding.symmetric(horizontal=14, vertical=14),
+        text_size=14,
     )
+
     bloc = ft.Column(
-        spacing=Espaces.S, data=champ, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        controls=[ft.Text(etiquette, size=13, weight=ft.FontWeight.W_600, color=Couleurs.TEXTE), champ],
+        spacing=Espaces.S,
+        data=champ,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        controls=[
+            ft.Text(
+                etiquette,
+                size=13,
+                weight=ft.FontWeight.W_600,
+                color="#202124",
+            ),
+            champ,
+        ],
     )
     return bloc
-
 
 def bouton_principal(texte: str, on_click: Callable, *, icone: ft.IconData | None = None, pleine_largeur: bool = True) -> ft.Button:
     return ft.Button(

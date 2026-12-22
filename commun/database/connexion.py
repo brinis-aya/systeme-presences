@@ -39,6 +39,12 @@ def est_ancien_format(connexion: sqlite3.Connection) -> bool:
     return "personne" not in tables and "etudiant" in tables
 
 
+def minutes_manquantes(connexion: sqlite3.Connection) -> list[str]:
+    """Colonnes de `correction` ajoutées après la première version du schéma, absentes de cette base."""
+    presentes = {r[1] for r in connexion.execute("PRAGMA table_info(correction)")}
+    return [c for c in ("ancienminutes", "nouveauminutes") if c not in presentes]
+
+
 def exiger_format_courant() -> None:
     """Au lancement d'une application : arrêt avec la commande à taper si la base n'a pas été convertie."""
     if not chemin_base().exists():
@@ -49,5 +55,8 @@ def exiger_format_courant() -> None:
             raise SystemExit(f"La base {chemin_base()} est à l'ancien format. Convertissez-la, une seule fois "
                              "(une sauvegarde est faite d'abord), avec le premier jour des cours et le nombre de semaines :\n"
                              f'  python -m commun.database.mise_a_jour --chemin "{chemin_base()}" --du AAAA-MM-JJ --semaines N')
+        if minutes_manquantes(connexion):
+            raise SystemExit(f"Il manque des colonnes à la base {chemin_base()}. Complétez-la (une sauvegarde est faite d'abord) :\n"
+                             f'  python -m commun.database.mise_a_jour --chemin "{chemin_base()}"')
     finally:
         connexion.close()
