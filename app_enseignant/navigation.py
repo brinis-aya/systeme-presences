@@ -51,6 +51,12 @@ def _fabrique_saisie_presence(id_enseignant: int) -> Callable[[ft.Page, Callable
         return creer_saisie_presence(page, id_enseignant)
     return fabrique
 
+def _fabrique_profil(id_enseignant):
+    def fabrique(page, naviguer):
+        from app_enseignant.views.profil_view import creer_profil
+        return creer_profil(page, id_enseignant)
+
+    return fabrique
 
 def creer_sections(id_enseignant: int) -> tuple[Section, ...]:
     """Sections du menu de l'enseignant `id_enseignant`, dans l'ordre d'affichage."""
@@ -94,5 +100,14 @@ def creer_sections(id_enseignant: int) -> tuple[Section, ...]:
             groupe="Présences",
             perimetre="Cartes de vos listes, puis fiche de présence par matière et type (P / R / A), avec correction et export.",
             fabrique=_fabrique_saisie_presence(id_enseignant),
+        ),
+        Section(
+            cle="profil",
+            libelle="Mon profil",
+            titre="Mon profil",
+            sous_titre="Informations personnelles et professionnelles",
+            icone=ft.Icons.PERSON_OUTLINE,
+            groupe="Compte",
+            fabrique=_fabrique_profil(id_enseignant),
         ),
     )

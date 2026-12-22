@@ -447,7 +447,7 @@ class EmploiDuTempsView:
                         overflow=ft.TextOverflow.ELLIPSIS,
                         tooltip=seance.matiere,
                     ),
-                    detail(ft.Icons.PLACE_OUTLINED, f"Salle {seance.salle}"),
+                    detail(ft.Icons.PLACE_OUTLINED, seance.salle),
                     detail(ft.Icons.GROUPS_OUTLINED, seance.groupe),
                 ],
             ),
@@ -523,7 +523,7 @@ class EmploiDuTempsView:
                                 run_spacing=4,
                                 controls=[
                                     detail(ft.Icons.CALENDAR_TODAY_OUTLINED, seance.jour),
-                                    detail(ft.Icons.PLACE_OUTLINED, f"Salle {seance.salle}"),
+                                    detail(ft.Icons.PLACE_OUTLINED, seance.salle),
                                     detail(ft.Icons.GROUPS_OUTLINED, seance.groupe),
                                 ],
                             ),

@@ -6,7 +6,7 @@ from app_enseignant.views.emploi_du_temps_view import EmploiDuTempsView, JOURS
 from commun.database.connexion import VARIABLE_ENV, connecter
 from commun.database.init_db import creer_base
 from tests.outils_ui import FaussePage
-
+from tests.reference_base import base
 
 def parcourir(ctrl, visite=None):
     visite = [] if visite is None else visite
@@ -27,28 +27,6 @@ def par_cle(ctrl, cle):
                  and getattr(c.key, "value", c.key) == cle), None)
 
 
-@pytest.fixture
-def base(tmp_path, monkeypatch):
-    chemin = creer_base(tmp_path / "test.db")
-    monkeypatch.setenv(VARIABLE_ENV, str(chemin))
-    cx = connecter(chemin)
-    cx.executescript("""
-        INSERT INTO niveau VALUES (1,'M1');
-        INSERT INTO specialite VALUES (1,'isi');
-        INSERT INTO matiere VALUES (1,'Algo'),(2,'Reseaux');
-        INSERT INTO salle VALUES (1,'B2');
-        INSERT INTO type_seance VALUES (1,'TP'),(2,'TD'),(3,'COUR');
-        INSERT INTO enseignant(id,nom,prenom,email,username,mot_de_passe) VALUES
-            (1,'A','B','a@x.dz','a_1','h'),(2,'C','D','c@x.dz','c_2','h');
-        INSERT INTO liste VALUES (1,'M1_ISI',1,1);
-        INSERT INTO seance(id,jour,heure_debut,heure_fin,enseignant_id,matiere_id,salle_id,type_id,liste_id) VALUES
-            (1,'Lundi','08:00','09:30',1,1,1,3,1),
-            (2,'Mardi','10:00','11:30',1,2,1,2,1),
-            (3,'Mardi','13:00','14:30',1,1,1,1,1),
-            (4,'Jeudi','08:00','09:30',2,1,1,3,1);
-    """)
-    cx.commit()
-    cx.close()
 
 
 def vue(id_enseignant=1):

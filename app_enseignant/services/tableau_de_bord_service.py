@@ -67,7 +67,10 @@ class TableauDeBordService:
         seances = tuple(SeanceAVenir(
             jour=l["jour"], debut=l["heure_debut"], fin=l["heure_fin"], matiere=l["matiere"],
             type=l["type"] or "Cours", salle=l["salle"], classe=l["liste"],
-        ) for l in self._repo.prochaines_seances(id_enseignant, jour, heure, LIMITE_SEANCES))
+        ) for l in self._repo.prochaines_seances(
+    id_enseignant, jour, heure, LIMITE_SEANCES,
+    date_reference=instant.date(),
+))
 
         return DonneesTableauDeBordEnseignant(
             instant, jour, heure, stats, absents, matieres, evolution, alertes, SEUIL_ALERTE_ABSENCES, seances)

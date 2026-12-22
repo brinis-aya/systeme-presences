@@ -42,6 +42,10 @@ COULEURS = {PRESENT: Couleurs.SUCCES, RETARD: Couleurs.AVERTISSEMENT, ABSENT: Co
 LETTRES = {PRESENT: "P", RETARD: "R", ABSENT: "A"}
 LIBELLES = {PRESENT: "Présent", RETARD: "Retard", ABSENT: "Absent"}
 
+COULEURS["sortie_non_badgee"] = Couleurs.AVERTISSEMENT
+LETTRES["sortie_non_badgee"] = "S"
+LIBELLES["sortie_non_badgee"] = "Sortie non badgée"
+
 
 def libelle_statut(statut: str | None, minutes: int | None = None) -> str:
     if statut is None:
@@ -92,7 +96,7 @@ class FichePresenceView:
             border_radius=Rayons.MOYEN,
         )
         self.champ_motif = ft.TextField(
-            key="champ-motif", label="Motif (facultatif)", text_size=14, max_length=200,
+            key="champ-motif", label="Motif obligatoire", text_size=14, max_length=200,
             cursor_color=Couleurs.PRIMAIRE, border_color=Couleurs.BORDURE,
             focused_border_color=Couleurs.PRIMAIRE, border_radius=Rayons.MOYEN,
         )

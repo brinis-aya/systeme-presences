@@ -62,7 +62,10 @@ class LigneEtudiant:
 
     @property
     def nb_present(self) -> int:
-        return sum(1 for c in self.cellules if c.statut == PRESENT)
+        return sum(
+            1 for c in self.cellules
+            if c.statut in (PRESENT, "sortie_non_badgee")
+        )
 
     @property
     def nb_retard(self) -> int:

@@ -117,7 +117,11 @@ class TableauDeBordView:
         if d.prochaines_seances:
             contenu = ft.Column(spacing=Espaces.M - 2, controls=[self._ligne_seance(s) for s in d.prochaines_seances])
         else:
-            contenu = etat_vide(ft.Icons.EVENT_AVAILABLE_OUTLINED, "Aucune séance planifiée", "Votre emploi du temps est vide")
+            contenu = etat_vide(
+    ft.Icons.EVENT_AVAILABLE_OUTLINED,
+    "Aucune séance à venir",
+    "Aucune séance future n’est enregistrée.",
+)
         return section("Prochaines séances", ft.Icons.CALENDAR_MONTH_OUTLINED, contenu,
                        detail=f"{len(d.prochaines_seances)} à venir" if d.prochaines_seances else None,
                        couleur=Couleurs.PRIMAIRE, cle="section-seances")

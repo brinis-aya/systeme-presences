@@ -14,8 +14,11 @@ from commun.utils import export
 
 ENTETES_FIXES = ("Matricule", "Nom", "Prénom")
 ENTETES_TOTAUX = ("P", "R", "A", "Taux")
-LEGENDE = "P = présent  •  R 12' = retard de 12 minutes  •  A = absent  •  taux : un retard compte comme présent"
-
+LEGENDE = (
+    "P = présent • R = retard • A = absent • "
+    "S = sortie non badgée. Les sorties non badgées et les retards "
+    "comptent dans le taux de présence."
+)
 
 def date_courte(date: str) -> str:
     """'2026-10-05' -> '05/10/2026' (la valeur est renvoyée telle quelle si elle n'a pas ce format)."""
@@ -30,7 +33,11 @@ def texte_cellule(cellule: CellulePresence) -> str:
         return "P"
     if cellule.statut == RETARD:
         return f"R {cellule.minutes_retard}'" if cellule.minutes_retard else "R"
-    return "A"
+    if cellule.statut == "sortie_non_badgee":
+        return "S"
+    if cellule.statut == ABSENT:
+        return "A"
+    raise ValueError(f"Statut inconnu : {cellule.statut}")
 
 
 def texte_taux(ligne: LigneEtudiant) -> str:

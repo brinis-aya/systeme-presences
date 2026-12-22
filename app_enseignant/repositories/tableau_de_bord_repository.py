@@ -1,236 +1,122 @@
-"""Requêtes SQL de lecture du tableau de bord Enseignant."""
-from __future__ import annotations
-
-import sqlite3
-from typing import Callable
+"""Lectures du tableau de bord sur le schéma de référence."""
+from datetime import date, datetime
 
 from commun.database.connexion import connecter
 
-JOURS = ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"]
+JOURS = ("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche")
 
 
 class TableauDeBordRepository:
-    def __init__(self, fabrique_connexion: Callable[[], sqlite3.Connection] = connecter):
+    def __init__(self, fabrique_connexion=connecter):
         self._connecter = fabrique_connexion
 
-    def statistiques_generales(self, id_enseignant: int) -> dict:
-        """Retourne les statistiques générales de l'enseignant connecté."""
+    def _lire(self, sql, parametres):
         cx = self._connecter()
         try:
-            ligne = cx.execute(
-                """
-                SELECT
-                    (
-                        SELECT COUNT(DISTINCT le.etudiant_id)
-                        FROM seance s
-                        JOIN liste_etudiant le ON le.liste_id = s.liste_id
-                        WHERE s.enseignant_id = ?
-                    ) AS nombre_etudiants,
-
-                    COUNT(DISTINCT r.id) AS nombre_rapports,
-
-                    COUNT(p.etudiant_id) AS nombre_enregistrements,
-
-                    COALESCE(SUM(p.statut = 'present'), 0) AS nombre_presents,
-
-                    COALESCE(SUM(p.statut = 'absent'), 0) AS nombre_absents
-
-                FROM seance s
-                JOIN rapport r ON r.seance_id = s.id
-                LEFT JOIN presence p ON p.rapport_id = r.id
-                WHERE s.enseignant_id = ?
-                """,
-                (id_enseignant, id_enseignant),
-            ).fetchone()
-
-            nombre_enregistrements = ligne["nombre_enregistrements"]
-            nombre_presents = ligne["nombre_presents"]
-
-            taux_presence = (
-                round(nombre_presents / nombre_enregistrements * 100, 2)
-                if nombre_enregistrements > 0
-                else 0
-            )
-
-            return {
-                "nombre_etudiants": ligne["nombre_etudiants"],
-                "nombre_rapports": ligne["nombre_rapports"],
-                "nombre_presents": nombre_presents,
-                "nombre_absents": ligne["nombre_absents"],
-                "taux_presence": taux_presence,
-            }
-
+            return [dict(l) for l in cx.execute(sql, parametres).fetchall()]
         finally:
             cx.close()
 
-    def etudiants_plus_absents(self, id_enseignant: int, limite: int = 10) -> list[dict]:
-        """Classe les étudiants selon leur nombre d'absences."""
-        cx = self._connecter()
-        try:
-            lignes = cx.execute(
-                """
-                SELECT
-                    e.id,
-                    e.matricule,
-                    e.nom,
-                    e.prenom,
-                    COUNT(CASE WHEN p.statut = 'absent' THEN 1 END) AS nombre_absences,
-                    COUNT(p.statut) AS nombre_seances,
-                    ROUND(
-                        100.0 * COUNT(CASE WHEN p.statut = 'absent' THEN 1 END)
-                        / NULLIF(COUNT(p.statut), 0),
-                        2
-                    ) AS taux_absence
-                FROM seance s
-                JOIN rapport r ON r.seance_id = s.id
-                JOIN presence p ON p.rapport_id = r.id
-                JOIN etudiant e ON e.id = p.etudiant_id
-                WHERE s.enseignant_id = ?
-                GROUP BY e.id, e.matricule, e.nom, e.prenom
-                HAVING nombre_absences > 0
-                ORDER BY nombre_absences DESC, taux_absence DESC
-                LIMIT ?
-                """,
-                (id_enseignant, limite),
-            ).fetchall()
+    def statistiques_generales(self, id_enseignant):
+        return self._lire(
+            """
+            SELECT
+              (SELECT COUNT(DISTINCT a.idetudiant)
+               FROM seance s JOIN seanceliste sl ON sl.idseance = s.idseance
+               JOIN appartenance a ON a.idliste = sl.idliste
+               WHERE s.idenseignant = ?) AS nombre_etudiants,
+              COUNT(DISTINCT p.idseance) AS nombre_rapports,
+              COUNT(CASE WHEN p.statut IN ('PRESENT','EN_RETARD','SORTIE_NON_BAGGEE') THEN 1 END)
+                AS nombre_presents,
+              COUNT(CASE WHEN p.statut = 'ABSENT' THEN 1 END) AS nombre_absents,
+              COUNT(p.idpresence) AS total
+            FROM seance s LEFT JOIN presence p ON p.idseance = s.idseance
+            WHERE s.idenseignant = ?
+            """, (id_enseignant, id_enseignant),
+        )[0]
 
-            return [dict(ligne) for ligne in lignes]
+    def etudiants_plus_absents(self, id_enseignant, limite=10):
+        return self._absences(id_enseignant, 1, limite, inclure_taux=True)
 
-        finally:
-            cx.close()
+    def alertes_absences(self, id_enseignant, seuil_absences=3):
+        return self._absences(id_enseignant, seuil_absences, None, inclure_taux=False)
 
-    def presences_par_matiere(self, id_enseignant: int) -> list[dict]:
-        """Calcule les statistiques de présence pour chaque matière."""
-        cx = self._connecter()
-        try:
-            lignes = cx.execute(
-                """
-                SELECT
-                    m.id AS matiere_id,
-                    m.nom AS matiere,
-                    COUNT(CASE WHEN p.statut = 'present' THEN 1 END) AS nombre_presents,
-                    COUNT(CASE WHEN p.statut = 'absent' THEN 1 END) AS nombre_absents,
-                    COUNT(p.statut) AS total_enregistrements,
-                    ROUND(
-                        100.0 * COUNT(CASE WHEN p.statut = 'present' THEN 1 END)
-                        / NULLIF(COUNT(p.statut), 0),
-                        2
-                    ) AS taux_presence
-                FROM seance s
-                JOIN rapport r ON r.seance_id = s.id
-                JOIN matiere m ON m.id = s.matiere_id
-                JOIN presence p ON p.rapport_id = r.id
-                WHERE s.enseignant_id = ?
-                GROUP BY m.id, m.nom
-                ORDER BY taux_presence DESC, m.nom
-                """,
-                (id_enseignant,),
-            ).fetchall()
+    def _absences(self, id_enseignant, seuil, limite, inclure_taux):
+        lignes = self._lire(
+            """
+            SELECT e.idpersonne AS id, e.matricule, pe.nom, pe.prenom,
+                   COUNT(CASE WHEN p.statut = 'ABSENT' THEN 1 END) AS nombre_absences,
+                   COUNT(p.idpresence) AS nombre_seances
+            FROM seance s JOIN presence p ON p.idseance = s.idseance
+            JOIN etudiant e ON e.idpersonne = p.idetudiant
+            JOIN personne pe ON pe.idpersonne = e.idpersonne
+            WHERE s.idenseignant = ?
+            GROUP BY e.idpersonne, e.matricule, pe.nom, pe.prenom
+            HAVING COUNT(CASE WHEN p.statut = 'ABSENT' THEN 1 END) >= ?
+            """, (id_enseignant, seuil),
+        )
+        for ligne in lignes:
+            ligne["taux_absence"] = round(100 * ligne["nombre_absences"] / ligne["nombre_seances"], 2)
+        lignes.sort(key=lambda l: (-l["nombre_absences"], -l["taux_absence"], l["nom"], l["prenom"]))
+        return lignes if limite is None else lignes[:max(0, limite)]
 
-            return [dict(ligne) for ligne in lignes]
+    def presences_par_matiere(self, id_enseignant):
+        return self._lire(
+            """
+            SELECT m.idmatiere AS matiere_id, m.nom AS matiere,
+                   COUNT(CASE WHEN p.statut IN ('PRESENT','EN_RETARD','SORTIE_NON_BAGGEE') THEN 1 END)
+                     AS nombre_presents,
+                   COUNT(CASE WHEN p.statut = 'ABSENT' THEN 1 END) AS nombre_absents,
+                   COUNT(p.idpresence) AS total_enregistrements,
+                   ROUND(100.0 * COUNT(CASE WHEN p.statut IN
+                     ('PRESENT','EN_RETARD','SORTIE_NON_BAGGEE') THEN 1 END)
+                     / COUNT(p.idpresence), 2) AS taux_presence
+            FROM seance s JOIN matiere m ON m.idmatiere = s.idmatiere
+            JOIN presence p ON p.idseance = s.idseance
+            WHERE s.idenseignant = ?
+            GROUP BY m.idmatiere, m.nom ORDER BY taux_presence DESC, m.nom
+            """, (id_enseignant,),
+        )
 
-        finally:
-            cx.close()
+    def evolution_presences(self, id_enseignant):
+        return self._lire(
+            """
+            SELECT substr(s.date, 1, 7) AS mois,
+                   COUNT(CASE WHEN p.statut IN ('PRESENT','EN_RETARD','SORTIE_NON_BAGGEE') THEN 1 END)
+                     AS nombre_presents,
+                   COUNT(CASE WHEN p.statut = 'ABSENT' THEN 1 END) AS nombre_absents,
+                   COUNT(p.idpresence) AS total_enregistrements,
+                   ROUND(100.0 * COUNT(CASE WHEN p.statut IN
+                     ('PRESENT','EN_RETARD','SORTIE_NON_BAGGEE') THEN 1 END)
+                     / COUNT(p.idpresence), 2) AS taux_presence
+            FROM seance s JOIN presence p ON p.idseance = s.idseance
+            WHERE s.idenseignant = ?
+            GROUP BY substr(s.date, 1, 7) ORDER BY mois
+            """, (id_enseignant,),
+        )
 
-    def evolution_presences(self, id_enseignant: int) -> list[dict]:
-        """Calcule l'évolution mensuelle du taux de présence."""
-        cx = self._connecter()
-        try:
-            lignes = cx.execute(
-                """
-                SELECT
-                    strftime('%Y-%m', r.date_saisie) AS mois,
-                    COUNT(CASE WHEN p.statut = 'present' THEN 1 END) AS nombre_presents,
-                    COUNT(CASE WHEN p.statut = 'absent' THEN 1 END) AS nombre_absents,
-                    COUNT(p.statut) AS total_enregistrements,
-                    ROUND(
-                        100.0 * COUNT(CASE WHEN p.statut = 'present' THEN 1 END)
-                        / NULLIF(COUNT(p.statut), 0),
-                        2
-                    ) AS taux_presence
-                FROM seance s
-                JOIN rapport r ON r.seance_id = s.id
-                JOIN presence p ON p.rapport_id = r.id
-                WHERE s.enseignant_id = ?
-                GROUP BY strftime('%Y-%m', r.date_saisie)
-                ORDER BY mois
-                """,
-                (id_enseignant,),
-            ).fetchall()
-
-            return [dict(ligne) for ligne in lignes]
-
-        finally:
-            cx.close()
-
-    def alertes_absences(self, id_enseignant: int, seuil_absences: int = 3) -> list[dict]:
-        """Étudiants dont le nombre d'absences atteint le seuil."""
-        cx = self._connecter()
-        try:
-            lignes = cx.execute(
-                """
-                SELECT
-                    e.id,
-                    e.matricule,
-                    e.nom,
-                    e.prenom,
-                    COUNT(CASE WHEN p.statut = 'absent' THEN 1 END) AS nombre_absences,
-                    COUNT(p.statut) AS nombre_seances
-                FROM seance s
-                JOIN rapport r ON r.seance_id = s.id
-                JOIN presence p ON p.rapport_id = r.id
-                JOIN etudiant e ON e.id = p.etudiant_id
-                WHERE s.enseignant_id = ?
-                GROUP BY e.id, e.matricule, e.nom, e.prenom
-                HAVING nombre_absences >= ?
-                ORDER BY nombre_absences DESC, e.nom, e.prenom
-                """,
-                (id_enseignant, seuil_absences),
-            ).fetchall()
-
-            return [dict(ligne) for ligne in lignes]
-
-        finally:
-            cx.close()
-
-    def prochaines_seances(
-        self, id_enseignant: int, jour: str, heure: str, limite: int = 5
-    ) -> list[dict]:
-        """Prochaines séances de l'enseignant à partir du jour et de l'heure donnés
-        (ex. 'Lundi', '14:30')."""
-        cx = self._connecter()
-        try:
-            lignes = cx.execute(
-                """
-                SELECT
-                    s.id,
-                    s.jour,
-                    s.heure_debut,
-                    s.heure_fin,
-                    m.nom AS matiere,
-                    t.valeur AS type,
-                    sa.nom AS salle,
-                    l.nom AS liste
-                FROM seance s
-                JOIN matiere m ON m.id = s.matiere_id
-                JOIN type_seance t ON t.id = s.type_id
-                JOIN salle sa ON sa.id = s.salle_id
-                JOIN liste l ON l.id = s.liste_id
-                WHERE s.enseignant_id = ?
-                """,
-                (id_enseignant,),
-            ).fetchall()
-        finally:
-            cx.close()
-
-        index_aujourdhui = JOURS.index(jour)
-
-        def decalage(ligne) -> int:
-            d = (JOURS.index(ligne["jour"]) - index_aujourdhui) % 7
-            # une séance déjà terminée aujourd'hui passe à la semaine suivante
-            if d == 0 and ligne["heure_fin"] <= heure:
-                d = 7
-            return d
-
-        classees = sorted(lignes, key=lambda l: (decalage(l), l["heure_debut"]))
-        return [dict(l) for l in classees[:limite]]
+    def prochaines_seances(self, id_enseignant, jour, heure, limite=5, date_reference=None):
+        # date_reference permet de tester le calendrier à une date déterminée.
+        reference = date_reference or date.today()
+        if isinstance(reference, str):
+            reference = date.fromisoformat(reference)
+        instant = datetime.fromisoformat(f"{reference.isoformat()} {heure}")
+        lignes = self._lire(
+            """
+            SELECT s.idseance AS id, s.date, s.heuredebut AS heure_debut,
+                   s.heurefin AS heure_fin, m.nom AS matiere, s.type,
+                   sa.nom AS salle,
+                   (SELECT group_concat(l.nom, ', ') FROM seanceliste sl
+                    JOIN liste l ON l.idliste = sl.idliste
+                    WHERE sl.idseance = s.idseance) AS liste
+            FROM seance s JOIN matiere m ON m.idmatiere = s.idmatiere
+            JOIN salle sa ON sa.idsalle = s.idsalle
+            WHERE s.idenseignant = ? AND s.etat NOT IN ('TERMINEE', 'ENSEIGNANT_ABSENT')
+              AND datetime(s.date || ' ' || s.heurefin) > datetime(?)
+            ORDER BY s.date, s.heuredebut, s.idseance LIMIT ?
+            """, (id_enseignant, instant.isoformat(sep=" "), max(0, limite)),
+        )
+        for ligne in lignes:
+            ligne["jour"] = JOURS[date.fromisoformat(ligne["date"]).weekday()]
+            ligne["liste"] = ligne["liste"] or "Aucun groupe"
+        return lignes

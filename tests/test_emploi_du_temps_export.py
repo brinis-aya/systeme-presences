@@ -9,7 +9,9 @@ from app_enseignant.views.emploi_du_temps_view import EmploiDuTempsView
 from commun.database.connexion import VARIABLE_ENV, connecter
 from commun.database.init_db import creer_base
 from tests.outils_ui import FaussePage
-
+from pathlib import Path
+import sqlite3
+from contextlib import closing
 
 class PageAsync(FaussePage):
     """FaussePage qui exécute vraiment les tâches asynchrones et accepte des services."""
@@ -46,27 +48,38 @@ def par_cle(ctrl, cle):
 
 @pytest.fixture
 def base(tmp_path, monkeypatch):
-    chemin = creer_base(tmp_path / "test.db")
-    monkeypatch.setenv(VARIABLE_ENV, str(chemin))
-    cx = connecter(chemin)
-    cx.executescript("""
-        INSERT INTO niveau VALUES (1,'M1');
-        INSERT INTO specialite VALUES (1,'isi');
-        INSERT INTO matiere VALUES (1,'Algo'),(2,'Reseaux');
-        INSERT INTO salle VALUES (1,'B2');
-        INSERT INTO type_seance VALUES (1,'TP'),(2,'TD'),(3,'COUR');
-        INSERT INTO enseignant(id,nom,prenom,email,username,mot_de_passe) VALUES
-            (1,'A','B','a@x.dz','a_1','h'),(2,'C','D','c@x.dz','c_2','h');
-        INSERT INTO liste VALUES (1,'M1_ISI',1,1);
-        INSERT INTO seance(id,jour,heure_debut,heure_fin,enseignant_id,matiere_id,salle_id,type_id,liste_id) VALUES
-            (1,'Lundi','08:00','09:30',1,1,1,3,1),
-            (2,'Mardi','10:00','11:30',1,2,1,2,1),
-            (3,'Mardi','13:00','14:30',1,1,1,1,1),
-            (4,'Jeudi','08:00','09:30',2,1,1,3,1);
-    """)
-    cx.commit()
-    cx.close()
+    racine = Path(__file__).resolve().parents[1]
+    chemin = tmp_path / "test.db"
 
+    with closing(sqlite3.connect(chemin)) as cx:
+        cx.executescript(
+            (racine / "commun/database/schema-reference.sql")
+            .read_text(encoding="utf-8")
+        )
+        cx.executescript(
+            (racine / "tests/donnees/donnees-test.sql")
+            .read_text(encoding="utf-8")
+        )
+        cx.executescript("""
+            UPDATE matiere SET nom = 'Algo' WHERE idmatiere = 1;
+            UPDATE salle SET nom = 'B2' WHERE idsalle = 1;
+            UPDATE liste SET nom = 'M1_ISI' WHERE idliste = 1;
+            UPDATE seance SET type = 'COURS' WHERE idseance = 1;
+
+            INSERT INTO matiere (idmatiere, nom) VALUES (2, 'Reseaux');
+
+            INSERT INTO seance (
+                idseance, date, heuredebut, heurefin,
+                type, idenseignant, idmatiere, idsalle
+            ) VALUES
+                (2, '2026-12-22', '10:00:00', '11:30:00', 'TD', 1, 2, 1),
+                (3, '2026-12-22', '13:00:00', '14:30:00', 'TP', 1, 1, 1);
+
+            INSERT INTO seanceliste (idseance, idliste)
+            VALUES (2, 1), (3, 1);
+        """)
+
+    monkeypatch.setenv(VARIABLE_ENV, str(chemin))
 
 def vue(id_enseignant=1, selecteur=None):
     page = PageAsync()
@@ -96,7 +109,7 @@ def test_export_excel_semaine_en_grille(base):
     assert entete == ["Horaire", "Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Samedi"]
     lignes = {r[0].value: [c.value for c in r] for r in feuille.iter_rows(min_row=6)}
     assert set(lignes) == {"08:00\n09:30", "10:00\n11:30", "13:00\n14:30"}
-    assert lignes["08:00\n09:30"][2].startswith("Algo\nCOUR • Salle B2")     # lundi
+    assert lignes["08:00\n09:30"][2].startswith("Algo\nCOURS • Salle B2")     # lundi
     assert lignes["10:00\n11:30"][3].startswith("Reseaux\nTD")               # mardi
     assert lignes["10:00\n11:30"][2] in (None, "")                           # case vide
     assert "prêt" in v.bandeau.content.controls[1].value

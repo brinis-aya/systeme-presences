@@ -1,11 +1,23 @@
-"""Requêtes SQL de lecture de l'emploi du temps Enseignant."""
+"""Lecture de l'emploi du temps selon le schéma de référence."""
 
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 from typing import Callable
 
 from commun.database.connexion import connecter
+
+
+JOURS = (
+    "Lundi",
+    "Mardi",
+    "Mercredi",
+    "Jeudi",
+    "Vendredi",
+    "Samedi",
+    "Dimanche",
+)
 
 
 class EmploiDuTempsRepository:
@@ -16,7 +28,7 @@ class EmploiDuTempsRepository:
         self._connecter = fabrique_connexion
 
     def obtenir_seances(self, id_enseignant: int) -> list[dict]:
-        """Retourne les séances de l'enseignant connecté."""
+        """Retourne les séances datées de l'enseignant."""
 
         cx = self._connecter()
 
@@ -24,41 +36,44 @@ class EmploiDuTempsRepository:
             lignes = cx.execute(
                 """
                 SELECT
-                    s.id,
-                    s.jour,
-                    s.heure_debut,
-                    s.heure_fin,
+                    s.idseance AS id,
+                    s.date,
+                    s.heuredebut AS heure_debut,
+                    s.heurefin AS heure_fin,
                     m.nom AS matiere,
                     sa.nom AS salle,
-                    ts.valeur AS type_seance,
-                    l.nom AS groupe
-
+                    s.type AS type_seance,
+                    (
+                        SELECT group_concat(g.nom, ', ')
+                        FROM (
+                            SELECT l.nom
+                            FROM seanceliste sl
+                            JOIN liste l ON l.idliste = sl.idliste
+                            WHERE sl.idseance = s.idseance
+                            ORDER BY l.nom
+                        ) AS g
+                    ) AS groupe
                 FROM seance s
-
-                JOIN matiere m ON m.id = s.matiere_id
-                JOIN salle sa ON sa.id = s.salle_id
-                JOIN type_seance ts ON ts.id = s.type_id
-                JOIN liste l ON l.id = s.liste_id
-
-                WHERE s.enseignant_id = ?
-
-                ORDER BY
-                    CASE s.jour
-                        WHEN 'Dimanche' THEN 1
-                        WHEN 'Lundi' THEN 2
-                        WHEN 'Mardi' THEN 3
-                        WHEN 'Mercredi' THEN 4
-                        WHEN 'Jeudi' THEN 5
-                        WHEN 'Vendredi' THEN 6
-                        WHEN 'Samedi' THEN 7
-                        ELSE 8
-                    END,
-                    s.heure_debut
+                JOIN matiere m ON m.idmatiere = s.idmatiere
+                JOIN salle sa ON sa.idsalle = s.idsalle
+                WHERE s.idenseignant = ?
+                ORDER BY s.date, s.heuredebut, s.idseance
                 """,
                 (id_enseignant,),
             ).fetchall()
 
-            return [dict(ligne) for ligne in lignes]
+            resultat = []
+
+            for ligne in lignes:
+                seance = dict(ligne)
+                jour = date.fromisoformat(seance.pop("date"))
+                seance["jour"] = JOURS[jour.weekday()]
+                seance["groupe"] = seance["groupe"] or "Aucun groupe"
+                seance["heure_debut"] = seance["heure_debut"][:5]
+                seance["heure_fin"] = seance["heure_fin"][:5]
+                resultat.append(seance)
+
+            return resultat
 
         finally:
             cx.close()

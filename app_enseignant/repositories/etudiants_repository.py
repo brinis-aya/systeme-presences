@@ -1,4 +1,4 @@
-"""Requêtes SQL pour la consultation des étudiants."""
+"""Lecture des étudiants selon le schéma de référence."""
 
 import sqlite3
 from typing import Callable
@@ -15,29 +15,36 @@ class EtudiantsRepository:
         self._connecter = fabrique_connexion
 
     def obtenir_etudiants(self, id_enseignant: int) -> list[dict]:
-        """Retourne les étudiants des groupes de l'enseignant."""
-
         cx = self._connecter()
 
         try:
             lignes = cx.execute(
                 """
                 SELECT DISTINCT
-                    e.id,
+                    e.idpersonne AS id,
                     e.matricule,
-                    e.nom,
-                    e.prenom,
-                    n.nom AS niveau,
-                    sp.nom AS specialite,
+                    p.nom,
+                    p.prenom,
+                    n.libelle AS niveau,
+                    sp.libelle AS specialite,
                     l.nom AS groupe
                 FROM seance s
-                JOIN liste l ON l.id = s.liste_id
-                JOIN liste_etudiant le ON le.liste_id = l.id
-                JOIN etudiant e ON e.id = le.etudiant_id
-                JOIN niveau n ON n.id = e.niveau_id
-                JOIN specialite sp ON sp.id = e.specialite_id
-                WHERE s.enseignant_id = ?
-                ORDER BY e.nom, e.prenom
+                JOIN seanceliste sl
+                    ON sl.idseance = s.idseance
+                JOIN liste l
+                    ON l.idliste = sl.idliste
+                JOIN appartenance a
+                    ON a.idliste = l.idliste
+                JOIN etudiant e
+                    ON e.idpersonne = a.idetudiant
+                JOIN personne p
+                    ON p.idpersonne = e.idpersonne
+                JOIN niveau n
+                    ON n.idniveau = l.idniveau
+                JOIN specialite sp
+                    ON sp.idspecialite = l.idspecialite
+                WHERE s.idenseignant = ?
+                ORDER BY p.nom, p.prenom, l.nom
                 """,
                 (id_enseignant,),
             ).fetchall()
