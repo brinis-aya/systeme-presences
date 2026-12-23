@@ -59,31 +59,50 @@ class FichePresenceRepository:
         finally:
             cx.close()
 
+    def _seances_du_cours(self, cx, id_seance):
+        """Toutes les séances qui partagent la fiche : même enseignant, matière, type et groupes."""
+        def groupes(ident):
+            return {g[0] for g in cx.execute("SELECT idliste FROM seanceliste WHERE idseance = ?", (ident,))}
+
+        lignes = cx.execute(
+            """SELECT s.idseance AS id, s.date, s.heuredebut AS heure_debut, s.heurefin AS heure_fin,
+                      sa.nom AS salle, s.etat, s.heurearriveeenseignant AS arrivee,
+                      EXISTS(SELECT 1 FROM presence p WHERE p.idseance = s.idseance) AS saisie
+               FROM seance ref
+               JOIN seance s ON s.idenseignant = ref.idenseignant
+                            AND s.idmatiere = ref.idmatiere AND s.type = ref.type
+               JOIN salle sa ON sa.idsalle = s.idsalle
+               WHERE ref.idseance = ?
+               ORDER BY s.date, s.heuredebut, s.idseance""", (id_seance,),
+        ).fetchall()
+        attendus = groupes(id_seance)
+        return [dict(l) for l in lignes if groupes(l["id"]) == attendus]
+
+    def _commencee_aujourdhui(self, seance):
+        maintenant = self._horloge()
+        return (seance["date"] == maintenant.strftime("%Y-%m-%d")
+                and seance["heure_debut"] <= maintenant.strftime("%H:%M:%S"))
+
     def obtenir_creneaux(self, id_seance):
         cx = self._connecter()
         try:
-            lignes = cx.execute(
-                """SELECT s.idseance AS id, s.date, s.heuredebut AS heure_debut,
-                          s.heurefin AS heure_fin, sa.nom AS salle
-                   FROM seance s JOIN salle sa ON sa.idsalle = s.idsalle
-                   WHERE s.idseance = ?""", (id_seance,),
-            ).fetchall()
-            resultat = []
-            for ligne in lignes:
-                c = dict(ligne)
-                c["jour"] = JOURS[datetime.fromisoformat(c.pop("date")).weekday()]
-                resultat.append(c)
-            return resultat
+            creneaux = {}
+            for s in self._seances_du_cours(cx, id_seance):
+                jour = datetime.fromisoformat(s["date"]).weekday()
+                creneaux.setdefault((jour, s["heure_debut"], s["heure_fin"], s["salle"]), s["id"])
+            return [{"id": ident, "jour": JOURS[jour], "heure_debut": debut, "heure_fin": fin, "salle": salle}
+                    for (jour, debut, fin, salle), ident in sorted(creneaux.items())]
         finally:
             cx.close()
 
     def obtenir_colonnes(self, id_seance):
+        """Une colonne par séance tenue : enseignant arrivé, présences saisies, ou commencée aujourd'hui."""
         cx = self._connecter()
         try:
-            return [dict(l) for l in cx.execute(
-                "SELECT idseance AS rapport_id, date FROM seance WHERE idseance = ?",
-                (id_seance,),
-            )]
+            return [{"rapport_id": s["id"], "date": s["date"], "heure": s["heure_debut"][:5]}
+                    for s in self._seances_du_cours(cx, id_seance)
+                    if s["arrivee"] or s["saisie"]
+                    or (s["etat"] != "ENSEIGNANT_ABSENT" and self._commencee_aujourdhui(s))]
         finally:
             cx.close()
 
@@ -105,16 +124,18 @@ class FichePresenceRepository:
     def obtenir_presences(self, id_seance):
         cx = self._connecter()
         try:
+            ids = [s["id"] for s in self._seances_du_cours(cx, id_seance)]
+            marques = ",".join("?" * len(ids))
             lignes = cx.execute(
-                """SELECT p.idseance AS rapport_id, p.idetudiant AS etudiant_id,
-                          p.statut, p.heureentree, s.date, s.heuredebut,
+                f"""SELECT p.idseance AS rapport_id, p.idetudiant AS etudiant_id,
+                          p.statut, p.heureentree, p.heuresortie, s.date, s.heuredebut,
                           EXISTS(SELECT 1 FROM correction c
                                  WHERE c.idpresence = p.idpresence) AS manuel,
                           (SELECT c.nouveauminutes FROM correction c
                            WHERE c.idpresence = p.idpresence
                            ORDER BY c.dateheure DESC, c.idcorrection DESC LIMIT 1) AS minutes
                    FROM presence p JOIN seance s ON s.idseance = p.idseance
-                   WHERE p.idseance = ?""", (id_seance,),
+                   WHERE p.idseance IN ({marques})""", ids,
             ).fetchall()
             resultat = []
             for l in lignes:
@@ -131,6 +152,9 @@ class FichePresenceRepository:
                     "statut": VERS_INTERFACE[l["statut"]],
                     "minutes_retard": minutes if l["statut"] == "EN_RETARD" else None,
                     "source": "manuel" if l["manuel"] else "badge",
+                    # horodatage « AAAA-MM-JJ HH:MM:SS » : seule l'heure est affichée
+                    "heure_entree": l["heureentree"][11:16] if l["heureentree"] else None,
+                    "heure_sortie": l["heuresortie"][11:16] if l["heuresortie"] else None,
                 })
             return resultat
         finally:
@@ -139,6 +163,7 @@ class FichePresenceRepository:
     def obtenir_journal(self, id_seance, id_etudiant=None):
         cx = self._connecter()
         try:
+            ids = [s["id"] for s in self._seances_du_cours(cx, id_seance)]
             sql = """
                 SELECT c.idcorrection AS id, pr.idseance AS rapport_id,
                        s.date AS date_seance, pr.idetudiant AS etudiant_id,
@@ -151,9 +176,9 @@ class FichePresenceRepository:
                 JOIN etudiant e ON e.idpersonne = pr.idetudiant
                 JOIN personne p ON p.idpersonne = e.idpersonne
                 JOIN personne en ON en.idpersonne = c.idenseignant
-                WHERE pr.idseance = ?
-            """
-            params = [id_seance]
+                WHERE pr.idseance IN ({marques})
+            """.format(marques=",".join("?" * len(ids)))
+            params = list(ids)
             if id_etudiant is not None:
                 sql += " AND pr.idetudiant = ?"
                 params.append(id_etudiant)
@@ -171,11 +196,18 @@ class FichePresenceRepository:
             cx.close()
 
     def creer_rapport_du_jour(self, id_seance, id_enseignant):
-        # L'interface historique utilise rapport_id. Ici cet identifiant est celui de la séance.
+        # rapport_id = identifiant de la séance du cours qui a lieu aujourd'hui.
         cx = self._connecter()
         try:
             self._seance_de(cx, id_seance, id_enseignant)
-            return id_seance
+            jour = self._horloge().strftime("%Y-%m-%d")
+            du_jour = [s for s in self._seances_du_cours(cx, id_seance) if s["date"] == jour]
+            if not du_jour:
+                raise ValueError("Aucune séance de ce cours n'est prévue aujourd'hui.")
+            for s in du_jour:
+                if self._commencee_aujourdhui(s):
+                    return s["id"]
+            raise ValueError("La séance d'aujourd'hui n'a pas encore commencé.")
         finally:
             cx.close()
 
@@ -195,24 +227,24 @@ class FichePresenceRepository:
             with cx:
                 cx.execute("BEGIN IMMEDIATE")
                 self._seance_de(cx, id_seance, id_enseignant)
-                if id_rapport != id_seance:
+                if id_rapport not in [s["id"] for s in self._seances_du_cours(cx, id_seance)]:
                     raise ValueError("Séance invalide.")
                 membre = cx.execute(
                     """SELECT 1 FROM seanceliste sl JOIN appartenance a
                        ON a.idliste = sl.idliste WHERE sl.idseance = ? AND a.idetudiant = ?""",
-                    (id_seance, id_etudiant),
+                    (id_rapport, id_etudiant),
                 ).fetchone()
                 if not membre:
                     raise ValueError("Étudiant absent des groupes de cette séance.")
                 ancien = cx.execute(
                     """SELECT idpresence, statut FROM presence
                        WHERE idseance = ? AND idetudiant = ?""",
-                    (id_seance, id_etudiant),
+                    (id_rapport, id_etudiant),
                 ).fetchone()
                 ancien_statut = ancien["statut"] if ancien else "ABSENT"
                 ancien_minutes = None
                 if ancien and ancien_statut == "EN_RETARD":
-                    for p in self.obtenir_presences_dans_connexion(cx, id_seance):
+                    for p in self.obtenir_presences_dans_connexion(cx, id_rapport):
                         if p["etudiant_id"] == id_etudiant:
                             ancien_minutes = p["minutes_retard"]
                             break
@@ -226,7 +258,7 @@ class FichePresenceRepository:
                 else:
                     id_presence = cx.execute(
                         "INSERT INTO presence(idseance, idetudiant, statut) VALUES (?, ?, ?)",
-                        (id_seance, id_etudiant, nouveau),
+                        (id_rapport, id_etudiant, nouveau),
                     ).lastrowid
                 cx.execute(
                     """INSERT INTO correction(dateheure, ancienstatut, nouveaustatut, motif,
