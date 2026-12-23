@@ -44,6 +44,8 @@ class FichePresenceService:
                         col.rapport_id, p["statut"],
                         p["minutes_retard"] if p["statut"] == RETARD else None,
                         p["source"] or "badge",
+                        heure_entree=p.get("heure_entree"),
+                        heure_sortie=p.get("heure_sortie"),
                     ))
             lignes.append(LigneEtudiant(e["etudiant_id"], e["matricule"], e["nom"], e["prenom"],
                                         tuple(cellules)))

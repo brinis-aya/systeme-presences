@@ -29,7 +29,7 @@ from commun.utils.composants import (
 from commun.utils.enregistrement import Telechargeur
 from commun.utils.theme import Couleurs, Espaces, Rayons
 
-HAUTEUR_LIGNE = 54
+HAUTEUR_LIGNE = 62
 LARGEUR_DATE = 84
 LARGEUR_NUMERO = 40
 LARGEUR_NOM = 230
@@ -287,7 +287,7 @@ class FichePresenceView:
         ])
         colonnes_dates = [
             ft.Column(spacing=2, controls=[
-                self._entete_date(col.date),
+                self._entete_date(col.date, col.heure if sum(c.date == col.date for c in fiche.colonnes) > 1 else ""),
                 *[self._pastille_cellule(l, l.cellules[i]) for l in lignes],
             ])
             for i, col in enumerate(fiche.colonnes)
@@ -328,7 +328,7 @@ class FichePresenceView:
                                                    content=texte("Étudiant", ft.TextAlign.START))),
         ])
 
-    def _entete_date(self, date: str) -> ft.Control:
+    def _entete_date(self, date: str, heure: str = "") -> ft.Control:
         complete = export_fiche.date_courte(date)          # 05/10/2026
         jour_mois, annee = complete[:5], complete[6:]
         return ft.Container(
@@ -338,7 +338,7 @@ class FichePresenceView:
                 alignment=ft.MainAxisAlignment.CENTER,
                 controls=[
                     ft.Text(jour_mois, size=13, weight=ft.FontWeight.BOLD, color=Couleurs.PRIMAIRE),
-                    ft.Text(annee, size=10.5, color=Couleurs.TEXTE_DOUX),
+                    ft.Text(heure or annee, size=10.5, color=Couleurs.TEXTE_DOUX),
                 ],
             )),
         )
@@ -389,21 +389,28 @@ class FichePresenceView:
             aide = f"{libelle_statut(c.statut, c.minutes_retard)}"
             aide += " — modifié manuellement" if manuel else " — badge"
             aide += ". Cliquez pour corriger."
-        return ft.Container(
-            width=LARGEUR_DATE, height=HAUTEUR_LIGNE, alignment=ft.Alignment.CENTER,
-            content=ft.Container(
+        # heures de badgeage sous la pastille ; « … » tant que la sortie n'est pas badgée
+        heures = f"{c.heure_entree} – {c.heure_sortie or '…'}" if c.heure_entree else None
+        pastille = ft.Container(
                 key=f"cellule-{l.etudiant_id}-{c.rapport_id}",
                 ink=True,
                 tooltip=aide,
                 on_click=lambda e, ligne=l, cellule=c: self._ouvrir_modification(ligne, cellule),
-                width=LARGEUR_DATE - 18, height=HAUTEUR_LIGNE - 8, border_radius=Rayons.MOYEN,
+                width=LARGEUR_DATE - 18, height=HAUTEUR_LIGNE - (22 if heures else 8), border_radius=Rayons.MOYEN,
                 bgcolor=teinte(couleur, 0.07 if c.implicite else 0.14),
                 border=ft.Border.all(1, teinte(couleur, 0.3 if c.implicite else 0.45)),
                 alignment=ft.Alignment.CENTER,
                 content=ft.Column(spacing=0, tight=True, alignment=ft.MainAxisAlignment.CENTER,
                                   horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=corps),
-            ),
         )
+        contenu: ft.Control = pastille
+        if heures:
+            contenu = ft.Column(
+                spacing=1, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[pastille, ft.Text(heures, size=10.5, color=Couleurs.TEXTE_DOUX, no_wrap=True)],
+            )
+        return ft.Container(
+            width=LARGEUR_DATE, height=HAUTEUR_LIGNE, alignment=ft.Alignment.CENTER, content=contenu)
 
     def _totaux(self, l: LigneEtudiant) -> ft.Control:
         def nombre(valeur: int, couleur: str):

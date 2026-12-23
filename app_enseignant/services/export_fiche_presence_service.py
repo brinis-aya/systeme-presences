@@ -51,8 +51,15 @@ def entete_date(date: str) -> str:
     return f"{complete[:5]}\n{complete[6:]}" if len(complete) == 10 else complete
 
 
+def entete_colonne(fiche: FichePresence, colonne) -> str:
+    """L'heure remplace l'année quand deux séances ont lieu le même jour."""
+    if sum(c.date == colonne.date for c in fiche.colonnes) > 1:
+        return f"{date_courte(colonne.date)[:5]}\n{colonne.heure}"
+    return entete_date(colonne.date)
+
+
 def entetes(fiche: FichePresence) -> list[str]:
-    return [*ENTETES_FIXES, *(entete_date(c.date) for c in fiche.colonnes), *ENTETES_TOTAUX]
+    return [*ENTETES_FIXES, *(entete_colonne(fiche, c) for c in fiche.colonnes), *ENTETES_TOTAUX]
 
 
 def lignes(fiche: FichePresence) -> list[tuple[str, ...]]:

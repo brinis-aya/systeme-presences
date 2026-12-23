@@ -41,6 +41,7 @@ class ColonneDate:
     """Une date de séance qui a eu lieu (un rapport)."""
     rapport_id: int
     date: str                      # 'YYYY-MM-DD'
+    heure: str = ""                # 'HH:MM', pour distinguer deux séances d'un même jour
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,8 @@ class CellulePresence:
     minutes_retard: int | None = None
     source: str | None = None      # badge | manuel | None (aucune ligne en base)
     implicite: bool = False        # True : aucune ligne de présence, affiché comme absent
+    heure_entree: str | None = None   # 'HH:MM', badgeage d'entrée
+    heure_sortie: str | None = None   # 'HH:MM', badgeage de sortie
 
 
 @dataclass(frozen=True)
