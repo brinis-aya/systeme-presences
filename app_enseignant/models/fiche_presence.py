@@ -7,6 +7,7 @@ from dataclasses import dataclass
 PRESENT = "present"
 RETARD = "retard"
 ABSENT = "absent"
+NON_EVALUE = "non_evalue"        # affiché « — », exclu du taux
 STATUTS = (PRESENT, RETARD, ABSENT)
 
 
@@ -42,6 +43,7 @@ class ColonneDate:
     rapport_id: int
     date: str                      # 'YYYY-MM-DD'
     heure: str = ""                # 'HH:MM', pour distinguer deux séances d'un même jour
+    absence_implicite: bool = True   # False : sans ligne de présence, la case n'est pas une absence
 
 
 @dataclass(frozen=True)
@@ -81,9 +83,10 @@ class LigneEtudiant:
     @property
     def taux_presence(self) -> float | None:
         """Pourcentage de séances où l'étudiant était là (un retard compte comme présent)."""
-        if not self.cellules:
+        evaluees = sum(1 for c in self.cellules if c.statut != NON_EVALUE)
+        if not evaluees:
             return None
-        return round(100 * (self.nb_present + self.nb_retard) / len(self.cellules), 1)
+        return round(100 * (self.nb_present + self.nb_retard) / evaluees, 1)
 
 
 @dataclass(frozen=True)

@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from app_enseignant.models.fiche_presence import (
-    ABSENT, PRESENT, RETARD, CellulePresence, FichePresence, LigneEtudiant,
+    ABSENT, NON_EVALUE, PRESENT, RETARD, CellulePresence, FichePresence, LigneEtudiant,
 )
 from commun.utils import export
 
@@ -16,7 +16,7 @@ ENTETES_FIXES = ("Matricule", "Nom", "Prénom")
 ENTETES_TOTAUX = ("P", "R", "A", "Taux")
 LEGENDE = (
     "P = présent • R = retard • A = absent • "
-    "S = sortie non badgée. Les sorties non badgées et les retards "
+    "S = sortie non badgée • — = non évalué (exclu du taux). Les sorties non badgées et les retards "
     "comptent dans le taux de présence."
 )
 
@@ -29,6 +29,8 @@ def date_courte(date: str) -> str:
 
 
 def texte_cellule(cellule: CellulePresence) -> str:
+    if cellule.statut == NON_EVALUE:
+        return "—"
     if cellule.statut == PRESENT:
         return "P"
     if cellule.statut == RETARD:

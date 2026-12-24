@@ -19,7 +19,7 @@ import flet as ft
 
 from app_enseignant.controllers.fiche_presence_controller import FichePresenceController
 from app_enseignant.models.fiche_presence import (
-    ABSENT, PRESENT, RETARD, CellulePresence, FichePresence, LigneEtudiant,
+    ABSENT, NON_EVALUE, PRESENT, RETARD, CellulePresence, FichePresence, LigneEtudiant,
 )
 from app_enseignant.services import export_fiche_presence_service as export_fiche
 from commun.utils.boutons_export import boutons_export
@@ -38,9 +38,10 @@ LARGEUR_TOTAL = 44
 LARGEUR_TAUX = 64
 SEUIL_MOBILE = 768
 
-COULEURS = {PRESENT: Couleurs.SUCCES, RETARD: Couleurs.AVERTISSEMENT, ABSENT: Couleurs.DANGER}
-LETTRES = {PRESENT: "P", RETARD: "R", ABSENT: "A"}
-LIBELLES = {PRESENT: "Présent", RETARD: "Retard", ABSENT: "Absent"}
+COULEURS = {PRESENT: Couleurs.SUCCES, RETARD: Couleurs.AVERTISSEMENT, ABSENT: Couleurs.DANGER,
+            NON_EVALUE: Couleurs.TEXTE_DOUX}
+LETTRES = {PRESENT: "P", RETARD: "R", ABSENT: "A", NON_EVALUE: "—"}
+LIBELLES = {PRESENT: "Présent", RETARD: "Retard", ABSENT: "Absent", NON_EVALUE: "Non évalué"}
 
 COULEURS["sortie_non_badgee"] = Couleurs.AVERTISSEMENT
 LETTRES["sortie_non_badgee"] = "S"
@@ -383,7 +384,9 @@ class FichePresenceView:
         if c.statut == RETARD and c.minutes_retard:
             corps.append(ft.Text(f"{c.minutes_retard} min", size=10, weight=ft.FontWeight.W_600, color=couleur))
 
-        if c.implicite:
+        if c.statut == NON_EVALUE:
+            aide = "Non évalué : exclu du taux. Cliquez pour saisir un statut."
+        elif c.implicite:
             aide = "Aucune présence enregistrée : affiché absent. Cliquez pour corriger."
         else:
             aide = f"{libelle_statut(c.statut, c.minutes_retard)}"

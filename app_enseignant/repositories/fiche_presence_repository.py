@@ -95,11 +95,22 @@ class FichePresenceRepository:
         finally:
             cx.close()
 
+    def _absence_implicite(self, seance):
+        """Sans ligne de présence, « absent » seulement si la séance est finie mais jamais clôturée.
+
+        Non finie : rien n'est encore décidé. Clôturée : le serveur a déjà enregistré tous les
+        membres du groupe, donc un étudiant sans ligne n'en faisait pas partie.
+        """
+        fin = f"{seance['date']} {seance['heure_fin']}"
+        return (seance["etat"] != "TERMINEE"
+                and fin <= self._horloge().strftime("%Y-%m-%d %H:%M:%S"))
+
     def obtenir_colonnes(self, id_seance):
         """Une colonne par séance tenue : enseignant arrivé, présences saisies, ou commencée aujourd'hui."""
         cx = self._connecter()
         try:
-            return [{"rapport_id": s["id"], "date": s["date"], "heure": s["heure_debut"][:5]}
+            return [{"rapport_id": s["id"], "date": s["date"], "heure": s["heure_debut"][:5],
+                     "absence_implicite": self._absence_implicite(s)}
                     for s in self._seances_du_cours(cx, id_seance)
                     if s["arrivee"] or s["saisie"]
                     or (s["etat"] != "ENSEIGNANT_ABSENT" and self._commencee_aujourdhui(s))]
@@ -242,6 +253,7 @@ class FichePresenceRepository:
                     (id_rapport, id_etudiant),
                 ).fetchone()
                 ancien_statut = ancien["statut"] if ancien else "ABSENT"
+                seance_cible = next(s for s in self._seances_du_cours(cx, id_seance) if s["id"] == id_rapport)
                 ancien_minutes = None
                 if ancien and ancien_statut == "EN_RETARD":
                     for p in self.obtenir_presences_dans_connexion(cx, id_rapport):
@@ -249,7 +261,9 @@ class FichePresenceRepository:
                             ancien_minutes = p["minutes_retard"]
                             break
                 nouveau = VERS_BASE[statut]
-                if ancien_statut == nouveau and ancien_minutes == minutes_retard:
+                # une case « — » peut être saisie « Absent » : ce n'est pas encore une absence
+                if ((ancien or self._absence_implicite(seance_cible))
+                        and ancien_statut == nouveau and ancien_minutes == minutes_retard):
                     return False
                 if ancien:
                     id_presence = ancien["idpresence"]

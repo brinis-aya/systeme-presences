@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app_enseignant.models.fiche_presence import (
-    ABSENT, RETARD, STATUTS,
+    ABSENT, NON_EVALUE, RETARD, STATUTS,
     CellulePresence, ColonneDate, Creneau, EntreeJournal, FichePresence, LigneEtudiant, SeanceFiche,
 )
 from app_enseignant.repositories.fiche_presence_repository import FichePresenceRepository
@@ -38,7 +38,8 @@ class FichePresenceService:
             for col in colonnes:
                 p = presences.get((col.rapport_id, e["etudiant_id"]))
                 if p is None:
-                    cellules.append(CellulePresence(col.rapport_id, ABSENT, implicite=True))
+                    statut = ABSENT if col.absence_implicite else NON_EVALUE
+                    cellules.append(CellulePresence(col.rapport_id, statut, implicite=True))
                 else:
                     cellules.append(CellulePresence(
                         col.rapport_id, p["statut"],
