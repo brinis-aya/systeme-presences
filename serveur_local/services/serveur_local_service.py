@@ -1,8 +1,9 @@
 """Serveur local : décision d'accès au badgeage et calcul des présences (EF-01 à EF-17, RG-01 à RG-10, UC06, UC08).
 
 L'horloge est passée en paramètre (`instant`) : le simulateur fait avancer le temps, le futur serveur réel passera datetime.now().
-Le journal `tentativeacces` contient les tentatives d'entrée (EF-08) ; une sortie est écrite dans `presence.heuresortie`, car la
-table n'a pas de colonne pour distinguer une entrée d'une sortie.
+Le journal `tentativeacces` contient les tentatives d'entrée (EF-08) et les sorties des enseignants (EF-15). La table n'a pas de
+colonne « sens » : pour un enseignant, le premier badgeage autorisé d'une séance est son entrée, les suivants sont des sorties.
+La sortie d'un étudiant est écrite dans `presence.heuresortie`.
 """
 from __future__ import annotations
 
@@ -82,7 +83,7 @@ class ServeurLocal:
                 return Decision("Sortie", MOTIFS_REFUS[motif], porte_ouverte=True, led="orange")
             return self._refuser(tentative, "", motif)
         if sens == "sortie":
-            return self._sortie(point, badge, instant)
+            return self._sortie(point, badge, tentative, instant)
         return {"agent": self._entree_agent, "enseignant": self._entree_enseignant,
                 "etudiant": self._entree_etudiant}[badge["type"]](point, badge, tentative, instant)
 
@@ -93,8 +94,10 @@ class ServeurLocal:
     def _seance_ouverte_a(self, instant: datetime, **filtres) -> dict | None:
         """Séance du jour dont la fenêtre d'accès (un peu avant le début, jusqu'à la fin) contient l'instant."""
         avance = timedelta(minutes=self.seuils.avance_enseignant)
-        return next((s for s in self._repo.seances_du_jour(instant.date().isoformat(), **filtres)
-                     if _a(s["date"], s["heure_debut"]) - avance <= instant < _a(s["date"], s["heure_fin"])), None)
+        ouvertes = [s for s in self._repo.seances_du_jour(instant.date().isoformat(), **filtres)
+                    if _a(s["date"], s["heure_debut"]) - avance <= instant < _a(s["date"], s["heure_fin"])]
+        # une séance « Enseignant absent » ne doit pas masquer la suivante, déjà accessible
+        return next((s for s in ouvertes if s["etat"] != "ENSEIGNANT_ABSENT"), ouvertes[0] if ouvertes else None)
 
     def _entree_agent(self, point, badge, tentative: dict, instant: datetime) -> Decision:
         self._repo.enregistrer_tentative(tentative)                                                          # EF-05
@@ -104,6 +107,9 @@ class ServeurLocal:
         seance = self._seance_ouverte_a(instant, salle_id=point["salle_id"], enseignant_id=badge["id"])
         if seance is None:
             return self._refuser(tentative, badge["personne"], "COURS_NON_PROGRAMME")                      # EF-03
+        if seance["etat"] == "ENSEIGNANT_ABSENT":                                         # EF-03 : porte ouverte, séance non rouverte
+            self._repo.enregistrer_tentative(tentative | {"idseance": seance["id"]})
+            return Decision("Accès autorisé", "Séance marquée « Enseignant absent »", True, "orange", badge["personne"])
         self._repo.enregistrer_tentative(tentative | {"idseance": seance["id"]}, arrivee=True)
         return Decision("Accès autorisé", f"{seance['libelle']} — {seance['groupe']}", True, "vert", badge["personne"])
 
@@ -127,7 +133,21 @@ class ServeurLocal:
         self._repo.enregistrer_tentative(tentative, entree=(badge["id"], statut))
         return Decision("Accès autorisé", STATUTS[statut], True, "vert", badge["personne"], statut)
 
-    def _sortie(self, point, badge, instant: datetime) -> Decision:
+    def _sortie_enseignant(self, point, badge, tentative: dict, instant: datetime) -> Decision:
+        """EF-15 : écrite au journal, seulement après une entrée (sinon elle serait relue comme une entrée)."""
+        entrees = [s for s in self._repo.seances_du_jour(instant.date().isoformat(), salle_id=point["salle_id"], enseignant_id=badge["id"])
+                   if self._repo.enseignant_entre(s["id"], badge["id"], _texte(instant))]
+        delai = timedelta(minutes=self.seuils.sortie)
+        seance = next((s for s in entrees if instant <= _a(s["date"], s["heure_fin"]) + delai), None)
+        if seance is None:
+            motif = "Délai de badgeage de sortie dépassé" if entrees else "Aucune entrée enregistrée"
+            return Decision("Sortie", motif, True, "orange", badge["personne"])                               # EO-01
+        self._repo.enregistrer_tentative(tentative | {"idseance": seance["id"]})
+        return Decision("Sortie enregistrée", "", True, "vert", badge["personne"])
+
+    def _sortie(self, point, badge, tentative: dict, instant: datetime) -> Decision:
+        if badge["type"] == "enseignant":
+            return self._sortie_enseignant(point, badge, tentative, instant)
         if badge["type"] != "etudiant":
             return Decision("Sortie", "", True, "vert", badge["personne"])
         p = self._repo.derniere_entree(badge["id"], instant.date().isoformat(), point["salle_id"])

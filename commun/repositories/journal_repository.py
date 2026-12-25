@@ -19,7 +19,13 @@ class JournalRepository(Depot):
                    SELECT t.idacces, t.dateheure, substr(t.dateheure, 1, 10) AS date, substr(t.dateheure, 12, 8) AS heure, t.uid, t.decision, t.motif,
                           s.nom AS salle, pc.nom AS point, COALESCE(p.prenom || ' ' || p.nom, 'Carte inconnue') AS personne,
                           CASE WHEN p.idpersonne IS NULL THEN NULL WHEN et.idpersonne IS NOT NULL THEN 'etudiant'
-                               WHEN en.idpersonne IS NOT NULL THEN 'enseignant' ELSE 'agent' END AS type_personne
+                               WHEN en.idpersonne IS NOT NULL THEN 'enseignant' ELSE 'agent' END AS type_personne,
+                          -- sens non stocké (EF-15) : premier badgeage autorisé de l'enseignant dans la séance = entrée
+                          CASE WHEN en.idpersonne IS NULL OR t.decision <> 'AUTORISE' OR t.idseance IS NULL THEN ''
+                               WHEN EXISTS (SELECT 1 FROM tentativeacces a JOIN badge ab ON ab.idbadge = a.idbadge
+                                            WHERE ab.idpersonne = p.idpersonne AND a.idseance = t.idseance AND a.decision = 'AUTORISE'
+                                              AND (a.dateheure < t.dateheure OR (a.dateheure = t.dateheure AND a.idacces < t.idacces)))
+                               THEN 'Sortie' ELSE 'Entrée' END AS sens
                    FROM tentativeacces t JOIN salle s USING(idsalle) JOIN pointcontrole pc USING(idpoint)
                    LEFT JOIN badge b ON b.idbadge = t.idbadge LEFT JOIN personne p ON p.idpersonne = b.idpersonne
                    LEFT JOIN etudiant et ON et.idpersonne = p.idpersonne LEFT JOIN enseignant en ON en.idpersonne = p.idpersonne)

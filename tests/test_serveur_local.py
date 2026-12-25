@@ -1,7 +1,7 @@
 """Serveur local : décisions d'accès (EF-01 à EF-08), présences (EF-09 à EF-15), échéances (EF-16, EF-17).
 Scénarios repris des tests de recette du cahier (badges valides, désactivés, inconnus, hors créneau ; retard ; doublons...)."""
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -64,16 +64,15 @@ def test_agent_entre_a_tout_moment(srv, jeu):
 
 def test_enseignant_fenetre_d_acces(srv, jeu):
     assert srv.badger(1, "E1E1", "entree", a("07:44")).motif == "Cours non programmé"
-    assert srv.badger(1, "E1E1", "entree", a("09:30")).motif == "Cours non programmé"
-    assert srv.badger(1, "E1E1", "entree", a("08:00", "2027-01-05")).motif == "Cours non programmé"   # mardi
     assert srv.badger(1, "E1E1", "entree", a("07:45")).porte_ouverte
     srv.badger(1, "E1E1", "entree", a("07:50"))
     assert jeu.execute("SELECT heurearriveeenseignant, etat FROM seance").fetchone()[:] == ("07:45:00", "OUVERTE")   # premier badgeage retenu
+    assert srv.badger(1, "E1E1", "entree", a("09:30")).motif == "Cours non programmé"
+    assert srv.badger(1, "E1E1", "entree", a("08:00", "2027-01-05")).motif == "Cours non programmé"   # mardi
 
 
 def test_etudiant_statuts_et_doublon(srv, jeu):
     assert srv.badger(1, "A1A1", "entree", a("07:58")).motif == "Enseignant non arrivé"
-    assert srv.badger(1, "A1A1", "entree", a("10:00")).motif == "Cours non programmé"
     srv.badger(1, "E1E1", "entree", a("07:59"))
     d = srv.badger(1, "A1A1", "entree", a("08:15"))
     assert (d.message, d.motif, d.statut) == ("Accès autorisé", "Présent", "PRESENT")
@@ -81,10 +80,11 @@ def test_etudiant_statuts_et_doublon(srv, jeu):
     d = srv.badger(1, "A1A1", "entree", a("08:40"))                   # EF-13 : second badgeage sans doublon
     assert d.porte_ouverte and d.motif == "Présence déjà enregistrée"
     assert presences(jeu) == {10: (f"{LUNDI} 08:15:00", None, "PRESENT"), 11: (f"{LUNDI} 08:16:00", None, "EN_RETARD")}
+    assert srv.badger(1, "A1A1", "entree", a("10:00")).motif == "Cours non programmé"
 
 
 def test_sorties(srv, jeu):
-    d = srv.badger(1, "A1A1", "sortie", a("09:00"))
+    d = srv.badger(1, "A1A1", "sortie", a("07:50"))
     assert (d.motif, d.porte_ouverte, d.led) == ("Aucune entrée enregistrée", True, "orange")
     srv.badger(1, "E1E1", "entree", a("08:00"))
     srv.badger(1, "A1A1", "entree", a("08:05"))
@@ -94,6 +94,21 @@ def test_sorties(srv, jeu):
     assert presences(jeu)[10] == (f"{LUNDI} 08:05:00", f"{LUNDI} 09:30:00", "PRESENT")
     assert jeu.execute("SELECT dureeeffective FROM presence WHERE idetudiant = 10").fetchone()[0] == "01:25:00"
     assert srv.badger(1, "E1E1", "sortie", a("09:35")).porte_ouverte
+
+
+def test_sortie_enseignant_au_journal(srv, jeu):
+    from commun.repositories.journal_repository import JournalRepository
+    lecture = JournalRepository(fabrique(jeu))
+    d = srv.badger(1, "E1E1", "sortie", a("07:50"))
+    assert (d.motif, d.porte_ouverte) == ("Aucune entrée enregistrée", True)
+    assert journal(jeu) == []
+    srv.badger(1, "E1E1", "entree", a("08:00"))
+    fin = jeu.execute("SELECT substr(heurefin, 1, 5) FROM seance WHERE idseance = (SELECT idseance FROM tentativeacces)").fetchone()[0]
+    d = srv.badger(1, "E1E1", "sortie", a(fin) + timedelta(minutes=10))
+    assert (d.message, d.porte_ouverte) == ("Sortie enregistrée", True)
+    d = srv.badger(1, "E1E1", "sortie", a(fin) + timedelta(minutes=11))
+    assert (d.motif, d.porte_ouverte) == ("Délai de badgeage de sortie dépassé", True)
+    assert [r["sens"] for r in lecture.lister()] == ["Sortie", "Entrée"]
 
 
 def test_fin_de_seance_absents_et_sortie_non_badgee(srv, jeu):
@@ -152,9 +167,14 @@ def test_pas_de_pv_si_un_etudiant_est_entre(srv, jeu):
 
 def test_enseignant_en_retard_apres_le_signalement(srv, jeu):
     srv.traiter_echeances(a("08:30"))
-    assert srv.badger(1, "E1E1", "entree", a("08:40")).porte_ouverte
-    assert jeu.execute("SELECT etat FROM seance").fetchone()[0] == "OUVERTE"
-    assert srv.badger(1, "A1A1", "entree", a("08:41")).statut == "EN_RETARD"
+    d = srv.badger(1, "E1E1", "entree", a("08:40"))
+    assert (d.porte_ouverte, d.led) == (True, "orange")                              # EF-03
+    assert tuple(jeu.execute("SELECT etat, heurearriveeenseignant FROM seance").fetchone()) == ("ENSEIGNANT_ABSENT", None)
+    d = srv.badger(1, "A1A1", "entree", a("08:41"))
+    assert (d.porte_ouverte, d.motif) == (False, "Enseignant non arrivé")           # UC06 A3
+    srv.traiter_echeances(a("10:00"))
+    assert presences(jeu) == {}                                                      # EF-16
+    assert srv.badger(1, "E1E1", "sortie", a("08:50")).message == "Sortie enregistrée"   # EF-15
 
 
 def test_sans_responsable_le_badgeage_continue(srv, jeu):

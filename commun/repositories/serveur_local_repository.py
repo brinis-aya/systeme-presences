@@ -58,6 +58,12 @@ class ServeurLocalRepository(Depot):
                            WHERE p.idetudiant = ? AND s.date = ? AND s.idsalle = ? AND p.heureentree IS NOT NULL
                            ORDER BY p.heureentree DESC LIMIT 1""", (etudiant_id, date, salle_id))
 
+    def enseignant_entre(self, seance_id: int, enseignant_id: int, instant: str) -> bool:
+        """Entrée au journal, y compris pour une séance « Enseignant absent » qui n'a pas d'heure d'arrivée."""
+        return self._un("""SELECT COUNT(*) FROM tentativeacces t JOIN badge b USING(idbadge)
+                           WHERE t.idseance = ? AND b.idpersonne = ? AND t.decision = 'AUTORISE' AND t.dateheure <= ?""",
+                        (seance_id, enseignant_id, instant))[0] > 0
+
     def entrees_avant(self, seance_id: int, limite: str) -> int:
         return self._un("SELECT COUNT(*) FROM presence WHERE idseance = ? AND heureentree <= ?", (seance_id, limite))[0]
 
