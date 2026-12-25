@@ -21,11 +21,28 @@ from commun.database.init_db import SCHEMA, creer_base
 MARQUEUR = "-- ==== COMPLEMENTS (idempotent) ===="
 
 
+def autoriser_retard_depasse(connexion: sqlite3.Connection) -> None:
+    """SQLite ne modifie pas une contrainte CHECK : la table du journal est recréée, ses lignes sont recopiées."""
+    definition = connexion.execute("SELECT sql FROM sqlite_master WHERE name = 'tentativeacces'").fetchone()[0]
+    if "RETARD_DEPASSE" in definition:
+        return
+    schema = SCHEMA.read_text(encoding="utf-8")
+    debut = schema.index("CREATE TABLE tentativeacces")
+    table = schema[debut:schema.index("\n);", debut) + 3].replace("tentativeacces", "tentativeacces_neuve", 1)
+    connexion.executescript(f"""BEGIN;
+{table}
+INSERT INTO tentativeacces_neuve SELECT * FROM tentativeacces;
+DROP TABLE tentativeacces;
+ALTER TABLE tentativeacces_neuve RENAME TO tentativeacces;
+COMMIT;""")
+
+
 def completer(connexion: sqlite3.Connection) -> None:
     """Ajoute les colonnes de correction manquantes, puis rejoue les index et déclencheurs de schema.sql."""
     with connexion:
         for colonne in minutes_manquantes(connexion):
             connexion.execute(f"ALTER TABLE correction ADD COLUMN {colonne} INTEGER CHECK ({colonne} >= 0)")
+    autoriser_retard_depasse(connexion)     # avant les compléments : ils recréent index et déclencheurs
     connexion.executescript("BEGIN;\n" + SCHEMA.read_text(encoding="utf-8").split(MARQUEUR, 1)[1] + "\nCOMMIT;")
 
 

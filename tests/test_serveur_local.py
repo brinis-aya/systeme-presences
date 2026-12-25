@@ -99,8 +99,10 @@ def test_sorties(srv, jeu):
 def test_fin_de_seance_absents_et_sortie_non_badgee(srv, jeu):
     srv.badger(1, "E1E1", "entree", a("08:00"))
     srv.badger(1, "A1A1", "entree", a("08:05"))
-    srv.traiter_echeances(a("09:29"))
+    srv.traiter_echeances(a("08:30"))                                 # limite d'entrée, incluse
     assert 11 not in presences(jeu)
+    srv.traiter_echeances(a("08:31"))
+    assert presences(jeu)[11] == (None, None, "ABSENT")              # EF-04, EF-12
     srv.traiter_echeances(a("09:30"))
     assert presences(jeu)[11] == (None, None, "ABSENT")              # EF-12
     assert presences(jeu)[10][2] == "PRESENT"

@@ -105,6 +105,12 @@ class ServeurLocalRepository(Depot):
                           (instant, description, seance_id)).rowcount:
                 self._notifier(cx, "ABSENCE_COLLECTIVE", seance_id, instant, message)
 
+    def marquer_absents(self, seance_id: int) -> None:
+        """Limite d'entrée dépassée : les étudiants attendus sans présence sont absents (EF-12)."""
+        with self._transaction() as cx:
+            cx.execute(f"INSERT OR IGNORE INTO presence(statut, idetudiant, idseance) SELECT 'ABSENT', idetudiant, ? FROM ({_ATTENDUS})",
+                       (seance_id, seance_id))
+
     def terminer(self, seance_id: int) -> None:
         """Fin de séance : les étudiants attendus sans présence sont absents (EF-12)."""
         with self._transaction() as cx:

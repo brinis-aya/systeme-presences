@@ -22,6 +22,7 @@ class Seuils:
     enseignant_absent: int = 30      # EF-16
     salle_vide: int = 15             # EF-17 : après l'arrivée de l'enseignant
     sortie: int = 10                 # EF-15 : après la fin de la séance
+    limite_entree: int = 30          # EF-04 (pas encore de colonne dans la table `seuil`)
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,12 @@ def _texte(instant: datetime) -> str:
 def duree(debut: str, fin: str) -> str:
     minutes = int((datetime.fromisoformat(fin) - datetime.fromisoformat(debut)).total_seconds() // 60)
     return f"{minutes // 60} h {minutes % 60:02d} min" if minutes >= 60 else f"{minutes} min"
+
+
+def limite_entree(seance, minutes: int) -> datetime:
+    """Dernier instant d'une première entrée : après le début, ou après l'arrivée de l'enseignant si elle est plus tardive."""
+    depart = max(_a(seance["date"], seance["heure_debut"]), _a(seance["date"], seance["arrivee"]))
+    return depart + timedelta(minutes=minutes)
 
 
 class ServeurLocal:
@@ -109,6 +116,9 @@ class ServeurLocal:
         if seance["arrivee"] is None:
             return self._refuser(tentative, badge["personne"], "ENSEIGNANT_NON_ARRIVE")                    # RG-03
         deja = self._repo.presence(seance["id"], badge["id"])
+        entre = deja is not None and deja["heureentree"] is not None
+        if not entre and instant > limite_entree(seance, self.seuils.limite_entree):
+            return self._refuser(tentative, badge["personne"], "RETARD_DEPASSE")                               # EF-11
         if deja is not None:                                                                                  # EF-13 : pas de doublon
             self._repo.enregistrer_tentative(tentative)
             return Decision("Accès autorisé", "Présence déjà enregistrée", True, "vert", badge["personne"], deja["statut"])
@@ -144,6 +154,8 @@ class ServeurLocal:
                     s["id"], maintenant,
                     f"{libelle}. Enseignant : {s['enseignant']}, arrivé à {s['arrivee'][:5]}. {self._repo.effectif(s['id'])} étudiant(s) attendu(s), aucun présent.",
                     f"PV d'absence collective : aucun étudiant présent {seuils.salle_vide} min après l'arrivée de l'enseignant — {libelle}.")
+            if s["etat"] != "TERMINEE" and instant > limite_entree(s, seuils.limite_entree):
+                self._repo.marquer_absents(s["id"])                                                            # EF-12
             if instant >= fin and s["etat"] != "TERMINEE":
                 self._repo.terminer(s["id"])                                                                   # EF-12
             if instant >= fin + timedelta(minutes=seuils.sortie):
