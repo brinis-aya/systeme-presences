@@ -102,7 +102,7 @@ class Simulateur:
         point_id = int(self.point.value) if self.point.value else None
         self.zone_seance.controls = self._seance(point_id, instant)
         passages = self.serveur.passages(point_id) if point_id else []
-        self.zone_passages.controls = [self._passage(p) for p in passages] or [etat_vide(ft.Icons.NFC, "Aucune entrée sur ce point")]
+        self.zone_passages.controls = [self._passage(p) for p in passages] or [etat_vide(ft.Icons.NFC, "Aucune tentative sur ce point")]
         self.zone_notifications.controls = [
             ft.Text(f"{n['dateenvoi'][:16]}  {n['contenu']}", size=12,
                     color=Couleurs.DANGER if n["type"] == "ENSEIGNANT_ABSENT" else Couleurs.AVERTISSEMENT)
@@ -129,7 +129,7 @@ class Simulateur:
     def _passage(p) -> ft.Control:
         couleur = Couleurs.SUCCES if p["decision"] == "AUTORISE" else Couleurs.DANGER
         return ft.Row(spacing=8, controls=[
-            ft.Icon(ft.Icons.LOGIN if p["decision"] == "AUTORISE" else ft.Icons.BLOCK, size=16, color=couleur),
+            ft.Icon(ft.Icons.CONTACTLESS if p["decision"] == "AUTORISE" else ft.Icons.BLOCK, size=16, color=couleur),
             ft.Text(p["dateheure"][5:16], size=12, color=Couleurs.TEXTE_DOUX, width=90),
             ft.Text(p["personne"] or f"UID {p['uid']}", size=12, color=Couleurs.TEXTE, width=170, no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS),
             ft.Text(p["motif"], size=12, color=couleur, expand=True),
@@ -153,7 +153,7 @@ class Simulateur:
             self.bandeau, boitier]))
         droite = ft.Column(expand=True, spacing=Espaces.M, scroll=ft.ScrollMode.AUTO, controls=[
             section("Séance dans la salle", ft.Icons.EVENT, self.zone_seance),
-            section("Dernières tentatives d'entrée", ft.Icons.HISTORY, self.zone_passages, hauteur_contenu=220),
+            section("Dernières tentatives d'accès", ft.Icons.HISTORY, self.zone_passages, hauteur_contenu=220),
             section("Notifications au responsable", ft.Icons.NOTIFICATIONS, self.zone_notifications, couleur=Couleurs.AVERTISSEMENT),
         ])
         titre = ft.Column(spacing=2, controls=[
