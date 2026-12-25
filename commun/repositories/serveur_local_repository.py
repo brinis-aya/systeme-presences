@@ -105,6 +105,9 @@ class ServeurLocalRepository(Depot):
                           (instant, description, seance_id)).rowcount:
                 self._notifier(cx, "ABSENCE_COLLECTIVE", seance_id, instant, message)
 
+    def pv_existe(self, seance_id: int) -> bool:
+        return self._un("SELECT COUNT(*) FROM procesverbal WHERE idseance = ? AND type = 'ABSENCE_COLLECTIVE'", (seance_id,))[0] > 0
+
     def marquer_absents(self, seance_id: int) -> None:
         """Limite d'entrée dépassée : les étudiants attendus sans présence sont absents (EF-12)."""
         with self._transaction() as cx:

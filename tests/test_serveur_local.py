@@ -129,10 +129,12 @@ def test_enseignant_absent_notifie_une_fois(srv, jeu):
 
 def test_pv_salle_vide_et_immuable(srv, jeu):
     srv.badger(1, "E1E1", "entree", a("08:00"))
-    srv.traiter_echeances(a("08:14"))
+    srv.traiter_echeances(a("08:29"))
     assert jeu.execute("SELECT COUNT(*) FROM procesverbal").fetchone()[0] == 0
-    srv.badger(1, "A1A1", "entree", a("08:20"))                       # arrivé après les 15 min : le PV est quand même dû
-    srv.traiter_echeances(a("08:21"))
+    srv.traiter_echeances(a("08:30"))                                 # EF-17 : 30 min après le début
+    assert {p[2] for p in presences(jeu).values()} == {"ABSENT"}
+    assert not srv.badger(1, "A1A1", "entree", a("08:30")).porte_ouverte   # RG-10 : entrée fermée
+    srv.traiter_echeances(a("08:31"))
     pv = jeu.execute("SELECT description, idresponsable FROM procesverbal").fetchall()
     assert [tuple(r) for r in pv] == [("Algo COURS du 2027-01-04 08:00-09:30 (M1_ISI, salle M1). Enseignant : B A, arrivé à 08:00. "
                                        "2 étudiant(s) attendu(s), aucun présent.", 80)]
