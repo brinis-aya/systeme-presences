@@ -54,7 +54,7 @@ class ServeurLocalRepository(Depot):
 
     def derniere_entree(self, etudiant_id: int, date: str, salle_id: int) -> sqlite3.Row | None:
         """Présence de l'étudiant entré ce jour dans cette salle, pour le badgeage de sortie."""
-        return self._un("""SELECT p.* FROM presence p JOIN seance s USING(idseance)
+        return self._un("""SELECT p.*, s.date AS date_seance, s.heurefin AS fin_seance FROM presence p JOIN seance s USING(idseance)
                            WHERE p.idetudiant = ? AND s.date = ? AND s.idsalle = ? AND p.heureentree IS NOT NULL
                            ORDER BY p.heureentree DESC LIMIT 1""", (etudiant_id, date, salle_id))
 
@@ -120,12 +120,6 @@ class ServeurLocalRepository(Depot):
             cx.execute(f"INSERT OR IGNORE INTO presence(statut, idetudiant, idseance) SELECT 'ABSENT', idetudiant, ? FROM ({_ATTENDUS})",
                        (seance_id, seance_id))
             cx.execute("UPDATE seance SET etat = 'TERMINEE' WHERE idseance = ?", (seance_id,))
-
-    def marquer_sorties_non_badgees(self, seance_id: int) -> None:
-        """Une présence déjà corrigée par l'enseignant garde le statut qu'il a choisi (EF-14)."""
-        with self._transaction() as cx:
-            cx.execute("""UPDATE presence SET statut = 'SORTIE_NON_BADGEE' WHERE idseance = ? AND heureentree IS NOT NULL AND heuresortie IS NULL
-                          AND statut IN ('PRESENT', 'EN_RETARD') AND idpresence NOT IN (SELECT idpresence FROM correction)""", (seance_id,))
 
     # ---------- consultation (simulateur) ------------------------------------------------------------------
     def presences(self, seance_id: int) -> list[sqlite3.Row]:

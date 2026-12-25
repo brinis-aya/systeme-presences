@@ -133,6 +133,8 @@ class ServeurLocal:
         p = self._repo.derniere_entree(badge["id"], instant.date().isoformat(), point["salle_id"])
         if p is None or p["heuresortie"] is not None:                                                         # UC06 A5, A6 ; EO-01
             return Decision("Sortie", "Sortie déjà enregistrée" if p else "Aucune entrée enregistrée", True, "orange", badge["personne"])
+        if instant > _a(p["date_seance"], p["fin_seance"]) + timedelta(minutes=self.seuils.sortie):           # EF-15
+            return Decision("Sortie", "Délai de badgeage de sortie dépassé", True, "orange", badge["personne"])
         self._repo.enregistrer_sortie(p, _texte(instant))
         return Decision("Sortie enregistrée", f"Durée de présence : {duree(p['heureentree'], _texte(instant))}", True, "vert", badge["personne"])
 
@@ -161,8 +163,6 @@ class ServeurLocal:
                 self._repo.marquer_absents(s["id"])                                                            # EF-12
             if instant >= fin and s["etat"] != "TERMINEE":
                 self._repo.terminer(s["id"])                                                                   # EF-12
-            if instant >= fin + timedelta(minutes=seuils.sortie):
-                self._repo.marquer_sorties_non_badgees(s["id"])                                                # EF-15
 
     # ---------- consultation pour le simulateur ---------------------------------------------------------
     def points(self) -> list[tuple[int, str]]:

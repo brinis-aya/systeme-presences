@@ -107,7 +107,7 @@ def test_fin_de_seance_absents_et_sortie_non_badgee(srv, jeu):
     assert presences(jeu)[11] == (None, None, "ABSENT")              # EF-12
     assert presences(jeu)[10][2] == "PRESENT"
     srv.traiter_echeances(a("09:40"))
-    assert presences(jeu)[10][2] == "SORTIE_NON_BADGEE"             # EF-15
+    assert presences(jeu)[10][1:] == (None, "PRESENT")              # EF-15 : sortie vide, statut inchangé
     avant = compter(jeu, "presence"), compter(jeu, "notification")
     srv.traiter_echeances(a("09:45"))                                 # idempotent
     assert (compter(jeu, "presence"), compter(jeu, "notification")) == avant

@@ -4,3 +4,7 @@ data/*.db
 data/*.db-wal
 data/*.db-shm
 data/exports_orientdb/
+
+*.db
+*.bak
+app_enseignant_avant/
