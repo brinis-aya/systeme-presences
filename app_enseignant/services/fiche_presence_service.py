@@ -38,7 +38,8 @@ class FichePresenceService:
             for col in colonnes:
                 p = presences.get((col.rapport_id, e["etudiant_id"]))
                 if p is None:
-                    statut = ABSENT if col.absence_implicite else NON_EVALUE
+                    # un compte supprimé n'accumule plus d'absences sans enregistrement
+                    statut = ABSENT if col.absence_implicite and not e.get("supprime") else NON_EVALUE
                     cellules.append(CellulePresence(col.rapport_id, statut, implicite=True))
                 else:
                     cellules.append(CellulePresence(

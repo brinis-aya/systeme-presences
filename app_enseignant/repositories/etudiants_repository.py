@@ -39,6 +39,8 @@ class EtudiantsRepository:
                     ON e.idpersonne = a.idetudiant
                 JOIN personne p
                     ON p.idpersonne = e.idpersonne
+                JOIN utilisateur u
+                    ON u.idpersonne = e.idpersonne AND u.statut = 'ACTIF'
                 JOIN niveau n
                     ON n.idniveau = l.idniveau
                 JOIN specialite sp

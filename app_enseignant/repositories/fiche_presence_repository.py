@@ -118,16 +118,24 @@ class FichePresenceRepository:
             cx.close()
 
     def obtenir_etudiants(self, id_seance):
+        """Étudiants de la fiche. Un compte supprimé n'y reste que s'il a un historique dans ce cours (EF-20)."""
         cx = self._connecter()
         try:
+            ids = [s["id"] for s in self._seances_du_cours(cx, id_seance)]
+            marques = ",".join("?" * len(ids))
             return [dict(l) for l in cx.execute(
-                """SELECT DISTINCT e.idpersonne AS etudiant_id, e.matricule, p.nom, p.prenom
+                f"""SELECT DISTINCT e.idpersonne AS etudiant_id, e.matricule, p.nom, p.prenom,
+                          u.statut = 'SUPPRIME' AS supprime
                    FROM seanceliste sl
                    JOIN appartenance a ON a.idliste = sl.idliste
                    JOIN etudiant e ON e.idpersonne = a.idetudiant
                    JOIN personne p ON p.idpersonne = e.idpersonne
-                   WHERE sl.idseance = ? ORDER BY p.nom, p.prenom, e.idpersonne""",
-                (id_seance,),
+                   JOIN utilisateur u ON u.idpersonne = e.idpersonne
+                   WHERE sl.idseance = ?
+                     AND (u.statut = 'ACTIF' OR EXISTS(SELECT 1 FROM presence pr
+                          WHERE pr.idetudiant = e.idpersonne AND pr.idseance IN ({marques})))
+                   ORDER BY p.nom, p.prenom, e.idpersonne""",
+                (id_seance, *ids),
             )]
         finally:
             cx.close()
