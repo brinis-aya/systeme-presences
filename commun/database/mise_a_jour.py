@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -42,6 +43,36 @@ def sauvegarder(chemin: Path) -> Path:
     finally:
         source.close()
         cible.close()
+    return copie
+
+
+def tables_administration() -> set[str]:
+    """Noms des tables et vues que la partie ADMINISTRATION de schema.sql doit créer."""
+    return set(re.findall(r"CREATE (?:TABLE|VIEW) IF NOT EXISTS (\w+)", bloc_administration()))
+
+
+def a_jour(connexion: sqlite3.Connection) -> bool:
+    existants = {r[0] for r in connexion.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
+    return tables_administration() <= existants
+
+
+def assurer_a_jour(chemin: Path) -> Path | None:
+    """Au lancement d'une application : si la base n'a pas les tables de la version courante, sauvegarde puis
+    mise à jour additive (rien d'existant n'est modifié). Retourne le chemin de la sauvegarde, ou None si rien à faire."""
+    if not chemin.exists():
+        raise FileNotFoundError(f"Base introuvable : {chemin}. Créez-la avec : python -m commun.database.init_db")
+    cx = connecter(chemin)
+    try:
+        if a_jour(cx):
+            return None
+    finally:
+        cx.close()
+    copie = sauvegarder(chemin)
+    cx = connecter(chemin)
+    try:
+        mettre_a_jour(cx)
+    finally:
+        cx.close()
     return copie
 
 

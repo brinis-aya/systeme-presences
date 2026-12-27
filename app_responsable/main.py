@@ -11,7 +11,10 @@ import flet as ft
 
 from app_responsable.controllers.connexion_controller import ConnexionController
 from app_responsable.views.connexion_view import ConnexionView
-from app_responsable.navigation import SECTIONS
+from app_responsable.contexte import ContexteResponsable
+from app_responsable.navigation import sections_pour
+from commun.database.connexion import chemin_base
+from commun.database.mise_a_jour import assurer_a_jour
 from commun.models.compte import CompteResponsable
 from commun.utils.coque import CoquePrincipale
 from commun.utils.theme import appliquer_theme
@@ -49,7 +52,7 @@ class Application:
         self.page.title = TITRE_SESSION
         self.coque = CoquePrincipale(
             self.page, nom_systeme="Système de Présence", role="Responsable", nom_utilisateur=compte.libelle,
-            sections=SECTIONS, on_deconnexion=self.deconnecter)
+            sections=sections_pour(ContexteResponsable(compte)), on_deconnexion=self.deconnecter)
         self.page.controls.clear()
         self.page.add(self.coque.construire())
         self.page.update()
@@ -77,6 +80,12 @@ def lancer() -> None:
     p.add_argument("--sans-navigateur", action="store_true", help="ne pas ouvrir le navigateur automatiquement")
     p.add_argument("--sans-cdn", action="store_true", help="servir le moteur de rendu localement (réseau sans accès Internet)")
     a = p.parse_args()
+    try:
+        sauvegarde = assurer_a_jour(chemin_base())
+    except FileNotFoundError as erreur:
+        raise SystemExit(str(erreur)) from None
+    if sauvegarde:
+        print(f"Base mise à jour vers le schéma courant. Sauvegarde conservée : {sauvegarde}")
     if a.sans_navigateur:
         os.environ["FLET_FORCE_WEB_SERVER"] = "true"  # sans cela, view=None lance le mode bureau (socket) hors Linux
     ft.run(main, host=a.host, port=a.port, view=None if a.sans_navigateur else ft.AppView.WEB_BROWSER, no_cdn=a.sans_cdn)

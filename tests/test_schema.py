@@ -20,6 +20,8 @@ TABLES_ATTENDUES = {
 
     # Serveur local
     "seance_jour", "pointage", "notification", "pv_absence",
+    # ajoutée par le Responsable (écran Paramètres)
+    "parametre_seuil",
 }
 
 

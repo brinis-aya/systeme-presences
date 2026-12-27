@@ -321,6 +321,7 @@ CREATE TRIGGER IF NOT EXISTS pv_absence_sans_modification BEFORE UPDATE ON pv_ab
 BEGIN SELECT RAISE(ABORT, 'Un PV d''absence ne peut pas être modifié'); END;
 CREATE TRIGGER IF NOT EXISTS pv_absence_sans_suppression BEFORE DELETE ON pv_absence
 BEGIN SELECT RAISE(ABORT, 'Un PV d''absence ne peut pas être supprimé'); END;
+
 -- Détails facultatifs d'une présence (0 ou 1 ligne par présence) :
 -- minutes de retard, heure du badge, origine de la donnée.
 CREATE TABLE IF NOT EXISTS presence_detail (
@@ -351,3 +352,18 @@ CREATE INDEX IF NOT EXISTS idx_journal_rapport
 
 CREATE INDEX IF NOT EXISTS idx_journal_enseignant
     ON presence_journal(enseignant_id, date_modification);
+
+-- Seuils de l'application Responsable (écran Paramètres) : une seule ligne. Défauts = version TypeScript de référence.
+CREATE TABLE IF NOT EXISTS parametre_seuil (
+    id                       INTEGER PRIMARY KEY CHECK (id = 1),
+    seuil_retard             INTEGER NOT NULL CHECK (seuil_retard BETWEEN 1 AND 120),
+    delai_entree_enseignant  INTEGER NOT NULL CHECK (delai_entree_enseignant BETWEEN 1 AND 120),
+    delai_enseignant_absent  INTEGER NOT NULL CHECK (delai_enseignant_absent BETWEEN 1 AND 120),
+    delai_salle_vide         INTEGER NOT NULL CHECK (delai_salle_vide BETWEEN 1 AND 120),
+    delai_sortie_non_badgee  INTEGER NOT NULL CHECK (delai_sortie_non_badgee BETWEEN 1 AND 120),
+    modifie_le               TEXT,
+    modifie_par              TEXT
+);
+INSERT OR IGNORE INTO parametre_seuil(id, seuil_retard, delai_entree_enseignant, delai_enseignant_absent,
+                                      delai_salle_vide, delai_sortie_non_badgee)
+    VALUES (1, 15, 15, 30, 20, 10);

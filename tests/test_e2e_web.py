@@ -59,9 +59,11 @@ def lancer(coro):
 
 
 SECTIONS_ATTENDUES = [
-    ("etudiants", "Gestion des étudiants"), ("enseignants", "Gestion des enseignants"), ("listes", "Gestion des listes"),
-    ("emplois_du_temps", "Gestion des emplois du temps"), ("matieres", "Gestion des matières"), ("salles", "Gestion des salles"),
-    ("niveaux_specialites", "Gestion des niveaux et spécialités"), ("rapports", "Consultation des rapports"), ("tableau_de_bord", "Tableau de bord"),
+    ("emplois_du_temps", "Emploi du temps"), ("groupes", "Groupes & listes"), ("matieres", "Matières"),
+    ("etudiants", "Étudiants"), ("enseignants", "Enseignants"), ("salles", "Salles"),
+    ("notifications", "Notifications"), ("pv", "Procès-verbaux (PV)"), ("historique_corrections", "Historique des corrections"),
+    ("rapports", "Rapports & statistiques"), ("parametres", "Paramètres des seuils"), ("profil", "Mon profil"),
+    ("tableau_de_bord", "Tableau de bord"),
 ]
 
 
@@ -81,11 +83,17 @@ async def _scenario(port):
     assert "Veuillez remplir tous les champs" in await essayer("", "")
     assert "Nom d'utilisateur ou mot de passe incorrect" in await essayer("admin", "faux")
     assert "Nom d'utilisateur ou mot de passe incorrect" in await essayer("pirate", "admin")
+
     vus = await essayer("admin", "admin", attente=2.0)
     assert "Connexion réussie!" in vus
 
     vus += await c.lire(2.5)
     assert "Tableau de bord" in vus and "Vue d'ensemble du système" in vus and "Responsable" in vus and "admin" in vus
+
+    assert "Connexion réussie!" in await essayer("admin", "admin", attente=0.4)
+    vus = await c.lire(2.5)
+    assert "Tableau de bord" in vus and "Vue d'ensemble du département Mathématiques & Informatique" in vus and "Responsable" in vus and "admin" in vus
+
     assert "Total étudiants" in vus and "Salles libres" in vus and "Activité récente" in vus      # le tableau de bord réel est affiché
 
     # navigation : chaque section affiche son titre et son écran
@@ -95,13 +103,13 @@ async def _scenario(port):
         if cle == "tableau_de_bord":
             assert titre in vus and "Total étudiants" in vus and "Accès rapide" in vus, (cle, titre)
         else:
-            assert titre in vus and "Cette section sera migrée à une prochaine étape." in vus, (cle, titre)
+            assert titre in vus and "Cette section sera migrée à une prochaine étape." not in vus, (cle, titre)
 
     # sidebar : replier puis déplier ne casse pas la navigation
     await c.clic(c.par_cle("bouton-menu"))
     await c.lire(0.8)
     await c.clic(c.par_cle("nav-salles"))
-    assert "Gestion des salles" in await c.lire(1.0)
+    assert "Occupation hebdomadaire et disponibilité en direct" in await c.lire(1.0)
     await c.clic(c.par_cle("bouton-menu"))
     await c.lire(0.8)
 
@@ -129,13 +137,13 @@ async def _mobile(port):
     await c.saisir(champs[1], "admin")
     await c.clic(c.bouton("Se connecter"))
     vus = await c.lire(3.5)
-    assert "Tableau de bord" in vus and "Vue d'ensemble du système" not in vus      # sous-titre masqué sur mobile
+    assert "Tableau de bord" in vus and "Vue d'ensemble du département Mathématiques & Informatique" not in vus      # sous-titre masqué sur mobile
     assert c.par_cle("tiroir") is None or "Étudiants" not in vus                   # tiroir fermé au départ
     await c.clic(c.par_cle("bouton-menu"))
     vus = await c.lire(1.0)
-    assert "Étudiants" in vus and "Niveaux et spécialités" in vus                  # tiroir ouvert : libellés visibles
+    assert "Étudiants" in vus and "Notifications" in vus                  # tiroir ouvert : libellés visibles
     await c.clic(c.par_cle("nav-salles"))
-    assert "Gestion des salles" in await c.lire(1.2)
+    assert "Salles" in await c.lire(1.2)
     await c.ws.close()
 
 

@@ -63,12 +63,19 @@ Tables : `seance_jour` (séance datée), `pointage` (entrée, sortie, statut), `
 Non fait : API REST HTTPS des boîtiers (ES-06, `SalleService.verifier_point` est prêt), synchronisation avec le serveur en ligne,
 e-mails, écrans Responsable des notifications / PV, report des pointages vers `rapport` / `presence` (tableau de bord).
 
-## Ajouter un écran à l'application Responsable
-Les 9 sections sont déclarées dans `app_responsable/navigation.py`. Pour migrer une section : écrire sa vue
-(`app_responsable/views/…`), son contrôleur et son service, puis renseigner `fabrique=` de la `Section`
-correspondante (fonction `page -> contrôle Flet`). Tant que `fabrique` est vide, l'écran « en préparation » s'affiche.
+## Application Responsable : sections et écrans
+Les 13 sections (reprises de la version TypeScript de référence) sont déclarées dans `app_responsable/navigation.py`
+(`SECTIONS` pour le menu, `ECRANS` pour les écrans, `sections_pour(contexte)` pour lier les écrans à la session).
+Chaque écran vit dans `app_responsable/views/`, sa règle métier dans `app_responsable/services/`, son SQL dans
+`commun/repositories/`. Les listes utilisent l'écran générique `commun/utils/ecran_liste.py` (aussi utilisé par l'administrateur).
+Pédagogie : emploi du temps (liste ou semaine par enseignant, groupe, salle ; conflits signalés), groupes et membres, matières.
+Consultation : étudiants, enseignants, salles. Suivi : notifications, PV, corrections. Analyse : rapports (8 modèles, Excel, PDF).
+Configuration : seuils (table `parametre_seuil`, rejouée par `mise_a_jour`), profil et mot de passe.
 La structure principale (sidebar rétractable, barre supérieure, zone centrale, déconnexion) est dans `commun/utils/coque.py`
 et sera réutilisée telle quelle par l'application Enseignant.
+Au lancement, le Responsable complète automatiquement une base ancienne (tables manquantes seulement) : une copie
+`presences.avant-mise-a-jour-AAAAMMJJ-HHMMSS.db` est créée dans `data/` avant la modification. La commande
+`python -m commun.database.mise_a_jour` reste disponible pour faire cette opération à la main.
 
 ## Tableau de bord (règles de calcul)
 - Cours en cours : séance du jour actuel avec `heure_debut <= heure actuelle < heure_fin`.
@@ -89,7 +96,7 @@ L'import est atomique, refuse une base non vide sans `--force` et ne supprime ja
 `data/exports_orientdb/` contient l'export brut, l'export JSON propre et la sortie console d'origine (preuves).
 
 ## Tests
-    python -m pytest -q            # 218 tests : schéma, migration, authentification, écrans, structure principale, tableau de bord, bout en bout web
+    python -m pytest -q            # tests : schéma, migration, authentification, écrans, Responsable, bout en bout web
 Les tests de bout en bout démarrent un vrai serveur Flet sur une COPIE de la base et pilotent un client WebSocket
 qui imite le navigateur. Ils ne contrôlent pas le rendu visuel (couleurs, alignements) : à vérifier à l'œil.
 

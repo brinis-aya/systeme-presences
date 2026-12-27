@@ -8,9 +8,11 @@ from commun.utils.coque import CoquePrincipale, LARGEUR_DEPLIEE, LARGEUR_REPLIEE
 from commun.utils.navigation import Section, grouper, valider_sections
 from tests.outils_ui import FaussePage
 
-CLES = ["tableau_de_bord", "etudiants", "enseignants", "listes", "emplois_du_temps", "matieres", "salles", "niveaux_specialites", "rapports"]
-TITRES = ["Tableau de bord", "Gestion des étudiants", "Gestion des enseignants", "Gestion des listes", "Gestion des emplois du temps",
-          "Gestion des matières", "Gestion des salles", "Gestion des niveaux et spécialités", "Consultation des rapports"]
+CLES = ["tableau_de_bord", "emplois_du_temps", "groupes", "matieres", "etudiants", "enseignants", "salles",
+        "notifications", "pv", "historique_corrections", "rapports", "parametres", "profil"]
+TITRES = ["Tableau de bord", "Emploi du temps", "Groupes & listes", "Matières", "Étudiants", "Enseignants", "Salles",
+          "Notifications", "Procès-verbaux (PV)", "Historique des corrections", "Rapports & statistiques",
+          "Paramètres des seuils", "Mon profil"]
 
 
 # les tests de la coque n'ont pas besoin des vrais écrans (ni de la base) : on retire les fabriques
@@ -46,17 +48,19 @@ def par_cle(ctrl, cle):
 
 
 # ---------- déclaration des sections --------------------------------------------------------
-def test_les_neuf_sections_demandees_dans_l_ordre():
+def test_les_treize_sections_dans_l_ordre():
     assert [s.cle for s in SECTIONS] == CLES
     assert [s.titre for s in SECTIONS] == TITRES
     assert all(s.libelle and s.sous_titre and s.icone and s.perimetre for s in SECTIONS)
-    assert len({s.icone for s in SECTIONS}) == 9                  # une icône distincte par section
+    assert len({s.icone for s in SECTIONS}) == 13                 # une icône distincte par section
 
 
 def test_groupes_du_menu_dans_l_ordre():
     assert [(g, [s.cle for s in l]) for g, l in grouper(SECTIONS)] == [
-        ("", ["tableau_de_bord"]), ("Gestion", ["etudiants", "enseignants", "listes"]),
-        ("Organisation", ["emplois_du_temps", "matieres", "salles", "niveaux_specialites"]), ("Analyse", ["rapports"])]
+        ("", ["tableau_de_bord"]), ("Pédagogie", ["emplois_du_temps", "groupes", "matieres"]),
+        ("Consultation", ["etudiants", "enseignants", "salles"]),
+        ("Suivi & contrôle", ["notifications", "pv", "historique_corrections"]),
+        ("Analyse", ["rapports"]), ("Configuration", ["parametres", "profil"])]
 
 
 def test_validation_des_sections():
@@ -93,9 +97,9 @@ def test_navigation_inconnue_refusee_sans_changer_l_etat():
 
 def test_un_seul_element_actif_dans_le_menu():
     _, c, _ = coque()
-    c.naviguer("listes")
+    c.naviguer("groupes")
     actifs = [cle for cle in CLES if par_cle(c._racine, f"nav-{cle}").gradient is not None]
-    assert actifs == ["listes"]
+    assert actifs == ["groupes"]
 
 
 def test_clic_sur_un_element_du_menu_navigue():
@@ -109,7 +113,7 @@ def test_ecran_branche_via_fabrique_remplace_l_ecran_en_preparation():
                   for s in SECTIONS)
     _, c, _ = coque(sections=perso, section_initiale="salles")
     assert "ÉCRAN RÉEL" in textes(c._commutateur) and not any("sera migrée" in t for t in textes(c._commutateur))
-    c.naviguer("listes")
+    c.naviguer("groupes")
     assert any("sera migrée" in t for t in textes(c._commutateur))
 
 
@@ -179,9 +183,9 @@ def test_changement_de_largeur_dans_le_meme_mode_ne_reconstruit_pas():
 def test_profil_et_barre_superieure():
     _, c, _ = coque(1400)
     assert par_cle(c._racine, "profil-nom").value == "admin" and "Responsable" in textes(c._cadre_barre)
-    assert "Vue d'ensemble du système" in textes(c._cadre_barre)
+    assert "Vue d'ensemble du département Mathématiques & Informatique" in textes(c._cadre_barre)
     _, m, _ = coque(500)
-    assert par_cle(m._racine, "profil-nom") is None and "Vue d'ensemble du système" not in textes(m._cadre_barre)
+    assert par_cle(m._racine, "profil-nom") is None and "Vue d'ensemble du département Mathématiques & Informatique" not in textes(m._cadre_barre)
     assert "A" in textes(coque()[1]._cadre_barre)           # initiale de l'avatar
 
 
@@ -207,9 +211,9 @@ def test_deconnexion_depuis_le_tiroir_ferme_le_tiroir():
 
 def test_les_ecrans_recoivent_la_page_et_la_navigation():
     recus = []
-    perso = tuple(dataclasses.replace(s, fabrique=(lambda page, naviguer: (recus.append((page, naviguer)), ft.Text("x"))[1]) if s.cle == "listes" else None)
+    perso = tuple(dataclasses.replace(s, fabrique=(lambda page, naviguer: (recus.append((page, naviguer)), ft.Text("x"))[1]) if s.cle == "groupes" else None)
                   for s in SECTIONS)
-    page, c, _ = coque(sections=perso, section_initiale="listes")
+    page, c, _ = coque(sections=perso, section_initiale="groupes")
     assert recus and recus[0][0] is page
     recus[0][1]("rapports")                                      # un écran peut demander une autre section
     assert c.section_active.cle == "rapports"

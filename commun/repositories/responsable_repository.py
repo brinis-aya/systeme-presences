@@ -5,6 +5,8 @@ import sqlite3
 from typing import Callable
 
 from commun.database.connexion import connecter
+from commun.models.compte import CompteResponsable
+from commun.repositories.historique_repository import tracer
 
 
 class ResponsableRepository:
@@ -41,5 +43,31 @@ class ResponsableRepository:
         try:
             with cx:
                 cx.execute("UPDATE responsable SET mot_de_passe = ? WHERE id = ?", (mot_de_passe_hache, id_responsable))
+        finally:
+            cx.close()
+
+    def trouver_par_id(self, id_responsable: int) -> sqlite3.Row | None:
+        cx = self._connecter()
+        try:
+            return cx.execute("SELECT id, username, mot_de_passe, nom, prenom, email FROM responsable WHERE id = ?",
+                              (id_responsable,)).fetchone()
+        finally:
+            cx.close()
+
+    def modifier_profil(self, acteur: CompteResponsable, nom: str, prenom: str, email: str) -> None:
+        cx = self._connecter()
+        try:
+            with cx:
+                cx.execute("UPDATE responsable SET nom = ?, prenom = ?, email = ? WHERE id = ?", (nom, prenom, email, acteur.id))
+                tracer(cx, acteur, "modification", "profil", "Mise à jour des informations du profil", role="responsable")
+        finally:
+            cx.close()
+
+    def changer_mot_de_passe(self, acteur: CompteResponsable, mot_de_passe_hache: str) -> None:
+        cx = self._connecter()
+        try:
+            with cx:
+                cx.execute("UPDATE responsable SET mot_de_passe = ? WHERE id = ?", (mot_de_passe_hache, acteur.id))
+                tracer(cx, acteur, "sécurité", "mot de passe", "Changement du mot de passe", role="responsable")
         finally:
             cx.close()
