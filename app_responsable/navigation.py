@@ -10,6 +10,7 @@ import flet as ft
 
 from app_responsable.contexte import ContexteResponsable
 from app_responsable.views.consultation_views import ecran_enseignants, ecran_etudiants, ecran_salles
+from app_responsable.views.pedagogie_views import ecran_groupes, ecran_matieres
 from app_responsable.views.tableau_de_bord_view import creer_tableau_de_bord
 from commun.utils.navigation import Section
 
@@ -35,12 +36,13 @@ SECTIONS: tuple[Section, ...] = (
 )
 
 
-_CONSULTATION = {"etudiants": ecran_etudiants, "enseignants": ecran_enseignants, "salles": ecran_salles}
+_ECRANS_DE_SESSION = {"etudiants": ecran_etudiants, "enseignants": ecran_enseignants, "salles": ecran_salles,
+                      "listes": ecran_groupes, "matieres": ecran_matieres}
 
 
 def sections_pour(contexte: ContexteResponsable) -> tuple[Section, ...]:
-    """Menu de la session : les écrans de consultation reçoivent le compte connecté."""
+    """Menu de la session : ces écrans reçoivent le compte connecté."""
     return tuple(
-        replace(s, fabrique=lambda page, naviguer, ecran=_CONSULTATION[s.cle]: ecran(page, contexte))
-        if s.cle in _CONSULTATION else s
+        replace(s, fabrique=lambda page, naviguer, ecran=_ECRANS_DE_SESSION[s.cle]: ecran(page, contexte))
+        if s.cle in _ECRANS_DE_SESSION else s
         for s in SECTIONS)
