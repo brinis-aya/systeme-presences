@@ -4,8 +4,12 @@ Pour brancher un écran migré : renseigner `fabrique` de la section (fonction (
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import flet as ft
 
+from app_responsable.contexte import ContexteResponsable
+from app_responsable.views.consultation_views import ecran_enseignants, ecran_etudiants, ecran_salles
 from app_responsable.views.tableau_de_bord_view import creer_tableau_de_bord
 from commun.utils.navigation import Section
 
@@ -29,3 +33,14 @@ SECTIONS: tuple[Section, ...] = (
     Section("rapports", "Rapports", "Consultation des rapports", "Analyse et rapports des présences", ft.Icons.INSERT_CHART_OUTLINED, "Analyse",
             perimetre="Rapports de présence par matière et par liste, statistiques et détail par étudiant."),
 )
+
+
+_CONSULTATION = {"etudiants": ecran_etudiants, "enseignants": ecran_enseignants, "salles": ecran_salles}
+
+
+def sections_pour(contexte: ContexteResponsable) -> tuple[Section, ...]:
+    """Menu de la session : les écrans de consultation reçoivent le compte connecté."""
+    return tuple(
+        replace(s, fabrique=lambda page, naviguer, ecran=_CONSULTATION[s.cle]: ecran(page, contexte))
+        if s.cle in _CONSULTATION else s
+        for s in SECTIONS)

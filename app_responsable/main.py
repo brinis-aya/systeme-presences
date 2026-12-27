@@ -11,7 +11,8 @@ import flet as ft
 
 from app_responsable.controllers.connexion_controller import ConnexionController
 from app_responsable.views.connexion_view import ConnexionView
-from app_responsable.navigation import SECTIONS
+from app_responsable.contexte import ContexteResponsable
+from app_responsable.navigation import sections_pour
 from commun.database.connexion import exiger_format_courant
 from commun.models.compte import CompteResponsable
 from commun.utils.coque import CoquePrincipale
@@ -50,7 +51,7 @@ class Application:
         self.page.title = TITRE_SESSION
         self.coque = CoquePrincipale(
             self.page, nom_systeme="Système de Présence", role="Responsable", nom_utilisateur=compte.libelle,
-            sections=SECTIONS, on_deconnexion=self.deconnecter)
+            sections=sections_pour(ContexteResponsable(compte)), on_deconnexion=self.deconnecter)
         self.page.controls.clear()
         self.page.add(self.coque.construire())
         self.page.update()
