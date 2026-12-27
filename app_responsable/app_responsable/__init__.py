@@ -1,0 +1,1 @@
+"""Application Responsable (Flet web)."""
