@@ -15,6 +15,9 @@ from commun.models.compte import CompteResponsable
 JEU = """
 INSERT INTO personne(idpersonne,nom,prenom) VALUES (1,'Amrani','Sara'),(2,'Benali','Karim');
 INSERT INTO utilisateur(idpersonne,login,motdepassehash,statut) VALUES (1,'sara','x','ACTIF'),(2,'karim','x','ACTIF');
+INSERT INTO personne(idpersonne,nom,prenom) VALUES (9,'R','R');
+INSERT INTO utilisateur(idpersonne,login,motdepassehash,statut) VALUES (9,'r','x','ACTIF');
+INSERT INTO responsabledepartement VALUES (9);
 INSERT INTO etudiant VALUES (1,'0001'); INSERT INTO enseignant(idpersonne) VALUES (2);
 INSERT INTO niveau VALUES (1,'M1'); INSERT INTO specialite VALUES (1,'ISI');
 INSERT INTO liste VALUES (1,'G1',1,1); INSERT INTO appartenance VALUES (1,1);

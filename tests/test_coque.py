@@ -8,9 +8,12 @@ from commun.utils.coque import CoquePrincipale, LARGEUR_DEPLIEE, LARGEUR_REPLIEE
 from commun.utils.navigation import Section, grouper, valider_sections
 from tests.outils_ui import FaussePage
 
-CLES = ["tableau_de_bord", "etudiants", "enseignants", "listes", "emplois_du_temps", "matieres", "salles", "niveaux_specialites", "rapports"]
+CLES = ["tableau_de_bord", "etudiants", "enseignants", "listes", "emplois_du_temps", "matieres", "salles", "niveaux_specialites",
+        "notifications", "pv", "historique_corrections", "rapports", "parametres", "profil"]
 TITRES = ["Tableau de bord", "Gestion des étudiants", "Gestion des enseignants", "Gestion des listes", "Gestion des emplois du temps",
-          "Gestion des matières", "Gestion des salles", "Gestion des niveaux et spécialités", "Consultation des rapports"]
+          "Gestion des matières", "Gestion des salles", "Gestion des niveaux et spécialités",
+          "Notifications", "Procès-verbaux (PV)", "Historique des corrections", "Consultation des rapports",
+          "Paramètres des seuils", "Mon profil"]
 
 
 # les tests de la coque n'ont pas besoin des vrais écrans (ni de la base) : on retire les fabriques
@@ -46,17 +49,18 @@ def par_cle(ctrl, cle):
 
 
 # ---------- déclaration des sections --------------------------------------------------------
-def test_les_neuf_sections_demandees_dans_l_ordre():
+def test_les_sections_dans_l_ordre():
     assert [s.cle for s in SECTIONS] == CLES
     assert [s.titre for s in SECTIONS] == TITRES
     assert all(s.libelle and s.sous_titre and s.icone and s.perimetre for s in SECTIONS)
-    assert len({s.icone for s in SECTIONS}) == 9                  # une icône distincte par section
+    assert len({s.icone for s in SECTIONS}) == 14                 # une icône distincte par section
 
 
 def test_groupes_du_menu_dans_l_ordre():
     assert [(g, [s.cle for s in l]) for g, l in grouper(SECTIONS)] == [
         ("", ["tableau_de_bord"]), ("Gestion", ["etudiants", "enseignants", "listes"]),
-        ("Organisation", ["emplois_du_temps", "matieres", "salles", "niveaux_specialites"]), ("Analyse", ["rapports"])]
+        ("Organisation", ["emplois_du_temps", "matieres", "salles", "niveaux_specialites"]), ("Suivi & contrôle", ["notifications", "pv", "historique_corrections"]), ("Analyse", ["rapports"]),
+        ("Configuration", ["parametres", "profil"])]
 
 
 def test_validation_des_sections():

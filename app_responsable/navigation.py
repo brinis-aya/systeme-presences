@@ -13,6 +13,8 @@ from app_responsable.views.consultation_views import ecran_enseignants, ecran_et
 from app_responsable.views.emploi_du_temps_view import ecran_emploi_du_temps
 from app_responsable.views.pedagogie_views import ecran_groupes, ecran_matieres
 from app_responsable.views.rapports_views import ecran_niveaux_specialites, ecran_rapports
+from app_responsable.views.parametres_profil_views import ecran_parametres, ecran_profil
+from app_responsable.views.suivi_views import ecran_corrections, ecran_notifications, ecran_pv
 from app_responsable.views.tableau_de_bord_view import creer_tableau_de_bord
 from commun.utils.navigation import Section
 
@@ -33,15 +35,27 @@ SECTIONS: tuple[Section, ...] = (
             perimetre="Ajout, modification, suppression et recherche des salles."),
     Section("niveaux_specialites", "Niveaux et spécialités", "Gestion des niveaux et spécialités", "Ajouter, modifier et gérer les niveaux et les spécialités",
             ft.Icons.ACCOUNT_TREE_OUTLINED, "Organisation", perimetre="Les deux écrans d'origine (niveaux, spécialités) réunis dans cette section."),
+    Section("notifications", "Notifications", "Notifications", "Alertes absences enseignants et salles vides",
+            ft.Icons.NOTIFICATIONS_OUTLINED, "Suivi & contrôle", perimetre="Alertes à traiter, traitement tracé."),
+    Section("pv", "Procès-verbaux", "Procès-verbaux (PV)", "PV d'absence collective",
+            ft.Icons.REPORT_PROBLEM_OUTLINED, "Suivi & contrôle", perimetre="Liste des PV, filtres et export."),
+    Section("historique_corrections", "Corrections", "Historique des corrections", "Journal des modifications de présence",
+            ft.Icons.HISTORY, "Suivi & contrôle", perimetre="Corrections faites par les enseignants."),
     Section("rapports", "Rapports", "Consultation des rapports", "Analyse et rapports des présences", ft.Icons.INSERT_CHART_OUTLINED, "Analyse",
             perimetre="Rapports de présence par matière et par liste, statistiques et détail par étudiant."),
+    Section("parametres", "Paramètres", "Paramètres des seuils", "Seuils de retard, alertes et PV automatiques",
+            ft.Icons.TUNE, "Configuration", perimetre="Durées des seuils de présence."),
+    Section("profil", "Mon profil", "Mon profil", "Coordonnées et sécurité du compte",
+            ft.Icons.PERSON_OUTLINE, "Configuration", perimetre="Coordonnées et mot de passe."),
 )
 
 
 _ECRANS_DE_SESSION = {"etudiants": ecran_etudiants, "enseignants": ecran_enseignants, "salles": ecran_salles,
                       "listes": ecran_groupes, "matieres": ecran_matieres,
                       "emplois_du_temps": ecran_emploi_du_temps,
-                      "niveaux_specialites": ecran_niveaux_specialites, "rapports": ecran_rapports}
+                      "niveaux_specialites": ecran_niveaux_specialites, "rapports": ecran_rapports,
+                      "notifications": ecran_notifications, "pv": ecran_pv,
+                      "historique_corrections": ecran_corrections, "parametres": ecran_parametres, "profil": ecran_profil}
 
 
 def sections_pour(contexte: ContexteResponsable) -> tuple[Section, ...]:
