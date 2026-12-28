@@ -12,6 +12,7 @@ from app_responsable.contexte import ContexteResponsable
 from app_responsable.views.consultation_views import ecran_enseignants, ecran_etudiants, ecran_salles
 from app_responsable.views.emploi_du_temps_view import ecran_emploi_du_temps
 from app_responsable.views.pedagogie_views import ecran_groupes, ecran_matieres
+from app_responsable.views.rapports_views import ecran_niveaux_specialites, ecran_rapports
 from app_responsable.views.tableau_de_bord_view import creer_tableau_de_bord
 from commun.utils.navigation import Section
 
@@ -39,7 +40,8 @@ SECTIONS: tuple[Section, ...] = (
 
 _ECRANS_DE_SESSION = {"etudiants": ecran_etudiants, "enseignants": ecran_enseignants, "salles": ecran_salles,
                       "listes": ecran_groupes, "matieres": ecran_matieres,
-                      "emplois_du_temps": ecran_emploi_du_temps}
+                      "emplois_du_temps": ecran_emploi_du_temps,
+                      "niveaux_specialites": ecran_niveaux_specialites, "rapports": ecran_rapports}
 
 
 def sections_pour(contexte: ContexteResponsable) -> tuple[Section, ...]:
