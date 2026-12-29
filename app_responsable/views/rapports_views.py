@@ -9,7 +9,7 @@ from app_responsable.services.rapports_service import RapportsService
 from app_responsable.views.aide import paires, tableau
 from commun.repositories.consultation_repository import ConsultationRepository
 from commun.repositories.pedagogie_repository import PedagogieRepository
-from commun.utils.composants import carte, carte_statistique
+from commun.utils.composants import carte
 from commun.utils.ecran_liste import Colonne, ConfigListe, EcranListe, EcranOnglets, ErreurMetier, Filtre
 from commun.utils.theme import Couleurs
 
@@ -20,6 +20,7 @@ class _EcranRapport(EcranListe):
     def __init__(self, page: ft.Page, ctx: ContexteResponsable, config: ConfigListe, service: RapportsService):
         self._rapports = service
         self.entete = ft.Column(spacing=8)
+        self.tendance = ft.Container()
         super().__init__(page, ctx, config)
 
     def actualiser(self, mettre_a_jour: bool = True) -> None:
@@ -27,6 +28,7 @@ class _EcranRapport(EcranListe):
             s = self._rapports.synthese(self.valeurs_filtres())
         except ErreurMetier:
             self.entete.controls = []
+            self.tendance.content = None
         else:
             cartes = ((ft.Icons.CALENDAR_MONTH_OUTLINED, "Séances", "seances", "dans le périmètre"),
                       (ft.Icons.PEOPLE_OUTLINE, "Étudiants", "etudiants", "concernés"),
@@ -36,19 +38,22 @@ class _EcranRapport(EcranListe):
                       (ft.Icons.TRENDING_UP, "Taux de présence", "taux", "présents / total"))
             jours = s["jours"]
             self.entete.controls = [
-                ft.Row(wrap=True, spacing=12, run_spacing=12, controls=[
-                    carte_statistique(icone, titre, str(s[cle]), note, Couleurs.PRIMAIRE)
-                    for icone, titre, cle, note in cartes]),
-                carte(ft.Column(spacing=4, controls=[
+                ft.Row(wrap=True, spacing=8, run_spacing=8, controls=[
+                    ft.Container(width=145, padding=10, bgcolor=Couleurs.CARTE, border_radius=10,
+                                 border=ft.Border.all(1, Couleurs.BORDURE), tooltip=note, content=ft.Column(spacing=0, controls=[
+                                     ft.Text(titre, size=11.5, color=Couleurs.TEXTE_DOUX, no_wrap=True),
+                                     ft.Text(str(s[cle]), size=20, weight=ft.FontWeight.BOLD, color=Couleurs.TEXTE)]))
+                    for _, titre, cle, note in cartes])]
+            self.tendance.content = carte(ft.Column(spacing=4, controls=[
                     ft.Text("Présences des 7 derniers jours", weight=ft.FontWeight.BOLD, color=Couleurs.TEXTE),
                     tableau(("Jour", *[j[0] for j in jours]),
                             [("Présents", *[j[1] for j in jours]), ("En retard", *[j[2] for j in jours]),
-                             ("Absents", *[j[3] for j in jours])])]))]
+                             ("Absents", *[j[3] for j in jours])])]))
         super().actualiser(mettre_a_jour)
 
     def construire(self) -> ft.Control:
         return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=12,
-                         controls=[self.entete, ft.Container(height=520, content=super().construire())])
+                         controls=[self.entete, ft.Container(height=520, content=super().construire()), self.tendance])
 
 
 def ecran_rapports(page: ft.Page, ctx: ContexteResponsable) -> ft.Control:
