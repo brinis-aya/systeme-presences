@@ -15,6 +15,7 @@ import flet as ft
 
 from app_admin.contexte import ContexteAdmin
 from app_admin.services.communs import Apercu, ErreurMetier
+from commun.utils.boutons_export import bouton_ajout, bouton_import, boutons_export
 from commun.utils.composants import afficher_bandeau, bandeau_message, confirmer, etat_vide, masquer_bandeau
 from commun.utils.export import vers_excel, vers_pdf
 from commun.utils.import_fichier import FichierIllisible, lire_tableau, normaliser
@@ -98,17 +99,17 @@ class EcranListe:
         self._page, self._ctx, self.config = page, contexte, config
         self.lignes: list[dict] = []
         self.bandeau = bandeau_message()
-        self.recherche = ft.TextField(hint_text=config.recherche, prefix_icon=ft.Icons.SEARCH, dense=True, width=260,
+        self.recherche = ft.TextField(hint_text=config.recherche, prefix_icon=ft.Icons.SEARCH, dense=True, width=230, text_size=13,
                                       border_radius=Rayons.PETIT + 2, on_change=lambda e: self.actualiser(),
                                       visible=config.recherche is not None)
         self.filtres: dict[str, ft.Control] = {}
         for f in config.filtres:
             if f.options is None:
-                self.filtres[f.cle] = ft.TextField(label=f.etiquette, hint_text=f.aide, dense=True, width=f.largeur,
+                self.filtres[f.cle] = ft.TextField(label=f.etiquette, hint_text=f.aide, dense=True, text_size=13, width=min(f.largeur, 160),
                                                    border_radius=Rayons.PETIT + 2, on_submit=lambda e: self.actualiser(),
                                                    on_blur=lambda e: self.actualiser())
             else:
-                self.filtres[f.cle] = ft.Dropdown(label=f.etiquette, width=f.largeur, dense=True, value="", editable=True, enable_filter=True,
+                self.filtres[f.cle] = ft.Dropdown(label=f.etiquette, width=min(f.largeur, 160), dense=True, text_size=13, value="", editable=True, enable_filter=True,
                                                   options=[ft.DropdownOption(key="", text="Tous")] +
                                                           [ft.DropdownOption(key=str(v), text=t) for v, t in f.options()],
                                                   on_select=lambda e: self.actualiser())
@@ -260,18 +261,14 @@ class EcranListe:
         c = self.config
         outils: list[ft.Control] = [self.recherche, *self.filtres.values()]      # pas d'élément expand : la rangée passe à la ligne
         if c.importer:
-            outils.append(ft.OutlinedButton(content=ft.Text("Importer"), icon=ft.Icons.UPLOAD_FILE, on_click=self.importer,
-                                            tooltip=f"CSV ou Excel. Colonnes : {c.importer.colonnes}"))
+            outils.append(bouton_import(self.importer, f"Importer (CSV ou Excel). Colonnes : {c.importer.colonnes}"))
         if c.exporter:
-            async def vers_x(e): await self.exporter("excel")
-            async def vers_p(e): await self.exporter("pdf")
-            outils += [ft.OutlinedButton(content=ft.Text("Excel"), icon=ft.Icons.TABLE_VIEW_OUTLINED, on_click=vers_x, tooltip="Exporter la liste affichée en Excel"),
-                       ft.OutlinedButton(content=ft.Text("PDF"), icon=ft.Icons.PICTURE_AS_PDF_OUTLINED, on_click=vers_p, tooltip="Exporter la liste affichée en PDF")]
+            async def vers_x(): await self.exporter("excel")
+            async def vers_p(): await self.exporter("pdf")
+            excel, pdf = boutons_export(lambda: self._page.run_task(vers_x), lambda: self._page.run_task(vers_p))
+            outils += [excel, pdf]
         if c.creer:
-            # bouton_principal (pleine largeur) ne s'affiche pas dans une rangée qui passe à la ligne
-            outils.append(ft.Button(content=ft.Text(c.libelle_ajout, weight=ft.FontWeight.BOLD), icon=ft.Icons.ADD,
-                                    on_click=lambda e: self.ouvrir_formulaire(), height=40,
-                                    style=ft.ButtonStyle(color=Couleurs.BLANC, bgcolor=Couleurs.PRIMAIRE, icon_color=Couleurs.BLANC)))
+            outils.append(bouton_ajout(self.ouvrir_formulaire, c.libelle_ajout))
         return ft.Column(expand=True, spacing=Espaces.M, controls=[
             ft.Row(wrap=True, spacing=Espaces.S + 2, run_spacing=Espaces.S, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=outils),
             self.bandeau,
@@ -398,7 +395,7 @@ class EcranOnglets:
         self.ecran = next(o[3] for o in self._onglets if o[0] == cle)()
         self.zone.content = self.ecran.construire()
         self.boutons.controls = [
-            ft.Button(content=ft.Text(libelle), icon=icone, on_click=lambda e, c=c: self.choisir(c), height=38,
+            ft.Button(content=ft.Text(libelle), icon=icone, on_click=lambda e, c=c: self.choisir(c), height=32,
                       style=ft.ButtonStyle(color=Couleurs.BLANC if c == cle else Couleurs.PRIMAIRE, elevation=0,
                                            icon_color=Couleurs.BLANC if c == cle else Couleurs.PRIMAIRE,
                                            bgcolor=Couleurs.PRIMAIRE if c == cle else Couleurs.PRIMAIRE_PALE))
@@ -407,4 +404,4 @@ class EcranOnglets:
             self._page.update()
 
     def construire(self) -> ft.Control:
-        return ft.Column(expand=True, spacing=Espaces.M, controls=[self.boutons, self.zone])
+        return ft.Column(expand=True, spacing=Espaces.S, controls=[self.boutons, self.zone])

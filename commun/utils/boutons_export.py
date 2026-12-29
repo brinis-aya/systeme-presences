@@ -32,3 +32,16 @@ def boutons_export(on_excel: Callable[[], None], on_pdf: Callable[[], None]) -> 
         _bouton("export-pdf", ft.Icons.PICTURE_AS_PDF_OUTLINED, Couleurs.DANGER, "Exporter en PDF",
                 lambda e: on_pdf()),
     ]
+
+
+def bouton_import(on_click: Callable, infobulle: str) -> ft.IconButton:
+    """Bouton icône (violet) d'import d'un fichier."""
+    return _bouton("import", ft.Icons.UPLOAD_FILE, Couleurs.PRIMAIRE, infobulle, on_click)
+
+
+def bouton_ajout(on_click: Callable[[], None], infobulle: str) -> ft.IconButton:
+    """Bouton « + » plein, l'action principale de la barre."""
+    bouton = _bouton("ajouter", ft.Icons.ADD, Couleurs.BLANC, infobulle, lambda e: on_click())
+    bouton.style.bgcolor = Couleurs.PRIMAIRE
+    return bouton
+
