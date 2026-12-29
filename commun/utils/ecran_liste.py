@@ -25,6 +25,7 @@ LIGNES_AFFICHEES_MAX = 500
 MSG_INATTENDU = "L'opération a échoué (erreur inattendue). Réessayez ; si le problème persiste, vérifiez la base de données."
 
 
+
 class ContexteEcran(Protocol):
     """Ce dont un écran générique a besoin : le compte connecté et un signal d'activité (ES-05)."""
     compte: Any
@@ -265,7 +266,7 @@ class EcranListe:
     # ---------- construction -------------------------------------------------------------------------------
     def construire(self) -> ft.Control:
         c = self.config
-        outils: list[ft.Control] = [self.recherche, *self.filtres.values()]      # pas d'élément expand : la rangée passe à la ligne
+        outils: list[ft.Control] = []
         if c.importer:
             outils.append(bouton_import(self.importer, f"Importer (CSV ou Excel). Colonnes : {c.importer.colonnes}"))
         if c.exporter:
@@ -276,7 +277,7 @@ class EcranListe:
         if c.creer:
             outils.append(bouton_ajout(self.ouvrir_formulaire, c.libelle_ajout))
         return ft.Column(expand=True, spacing=Espaces.M, controls=[
-            ft.Row(wrap=True, spacing=Espaces.S + 2, run_spacing=Espaces.S, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=outils),
+            self._barre(outils),
             self.bandeau,
             ft.Container(expand=True, bgcolor=Couleurs.CARTE, border_radius=Rayons.GRAND, shadow=ombre_carte(),
                          border=ft.Border.all(1, Couleurs.BORDURE), padding=Espaces.M,
@@ -284,6 +285,31 @@ class EcranListe:
                              ft.Row(controls=[ft.Text(c.nom, size=16, weight=ft.FontWeight.BOLD, color=Couleurs.TEXTE, expand=True), self.compteur]),
                              ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=[self.zone_tableau])])),
         ])
+
+    def _barre(self, boutons: list[ft.Control]) -> ft.Control:
+        """Recherche et filtres sur toute la largeur disponible, boutons à leur droite."""
+        champs = ([self.recherche] if self.config.recherche else []) + list(self.filtres.values())
+        # part de la ligne (sur 12) selon le nombre de champs et la largeur de la fenêtre
+        part = 12 // max(1, min(len(champs), 4))
+        colonnes = {"xs": 12, "sm": 12 if len(champs) == 1 else 6, "md": max(part, 4), "lg": part}
+        for champ in champs:
+            champ.width = None
+        return ft.Row(spacing=Espaces.S, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+            ft.Container(expand=True, padding=ft.Padding.only(top=6), content=ft.ResponsiveRow(
+                spacing=Espaces.S, run_spacing=Espaces.S + 2, controls=[
+                    ft.Column(col=colonnes, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                              controls=[champ]) for champ in champs])),
+            *boutons])
+
+    def _tient_en_largeur(self, avec_actions: bool) -> bool:
+        """Estimation de la largeur naturelle du tableau, comparée à la place disponible menu ouvert."""
+        fenetre = self._page.width if isinstance(self._page.width, (int, float)) else 0
+        lignes = self.lignes[:LIGNES_AFFICHEES_MAX]
+        largeur = sum(28 + 7.5 * max([len(col.titre), *(len(str(l.get(col.cle) or "")) for l in lignes)])
+                      for col in self.config.colonnes)
+        if avec_actions:
+            largeur += 28 + 40 * (bool(self.config.modifier) + bool(self.config.supprimer) + len(self.config.actions))
+        return largeur <= (fenetre or 1280) - 360               # menu, marges et bords de la carte
 
     def _tableau(self) -> ft.Control:
         c = self.config
@@ -311,9 +337,13 @@ class EcranListe:
                                                  on_click=lambda e, l=ligne: self.supprimer(l)))
                 cellules.append(ft.DataCell(ft.Row(spacing=0, controls=boutons)))
             rangees.append(ft.DataRow(cells=cellules))
-        return ft.Row(scroll=ft.ScrollMode.AUTO, controls=[ft.DataTable(
+        tableau = ft.DataTable(
             columns=colonnes, rows=rangees, heading_row_color=Couleurs.PRIMAIRE_PALE, column_spacing=28,
-            data_row_min_height=44, data_row_max_height=64, divider_thickness=0.6)])
+            data_row_min_height=44, data_row_max_height=64, divider_thickness=0.6)
+        if self._tient_en_largeur(avec_actions):
+            tableau.expand = True                                    # occupe toute la largeur de la carte
+            return ft.Row(controls=[tableau])
+        return ft.Row(scroll=ft.ScrollMode.AUTO, controls=[tableau])
 
 
 class Formulaire:
