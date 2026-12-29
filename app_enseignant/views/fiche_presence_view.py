@@ -266,15 +266,14 @@ class FichePresenceView:
         if total == 0:
             self.zone_tableau.content = etat_vide(
                 ft.Icons.GROUP_OFF_OUTLINED, "Aucun étudiant dans ce groupe.")
-        elif not self.fiche.colonnes:
-            self.zone_tableau.content = etat_vide(
-                ft.Icons.EVENT_BUSY_OUTLINED,
-                "Aucune séance n'a encore eu lieu.",
-                "Les dates apparaissent dès que des présences sont enregistrées. "
-                "Vous pouvez aussi ajouter la séance d'aujourd'hui.")
         elif not lignes:
             self.zone_tableau.content = etat_vide(
                 ft.Icons.PERSON_SEARCH_OUTLINED, "Aucun étudiant trouvé.", "Modifiez votre recherche.")
+        elif not self.fiche.colonnes:
+            # aucune date pour l'instant : la liste des étudiants reste visible
+            self.zone_tableau.content = ft.Column(spacing=Espaces.M, controls=[
+                ft.Text("Aucune séance n'a encore eu lieu.", color=Couleurs.TEXTE_DOUX),
+                self._tableau(lignes)])
         else:
             self.zone_tableau.content = self._tableau(lignes)
 

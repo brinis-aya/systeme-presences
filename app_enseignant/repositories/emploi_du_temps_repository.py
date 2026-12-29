@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from typing import Callable
 
 from commun.database.connexion import connecter
@@ -28,7 +28,10 @@ class EmploiDuTempsRepository:
         self._connecter = fabrique_connexion
 
     def obtenir_seances(self, id_enseignant: int) -> list[dict]:
-        """Retourne les séances datées de l'enseignant."""
+        """Retourne une séance par créneau hebdomadaire : celle de la semaine en cours ou la prochaine.
+
+        À défaut (créneau terminé), la plus récente. Les dates restent visibles dans la fiche de présence.
+        """
 
         cx = self._connecter()
 
@@ -62,10 +65,18 @@ class EmploiDuTempsRepository:
                 (id_enseignant,),
             ).fetchall()
 
+            aujourdhui = date.today()
+            dimanche = (aujourdhui - timedelta(days=(aujourdhui.weekday() + 1) % 7)).isoformat()
+            creneaux: dict[tuple, dict] = {}
+            for ligne in lignes:                      # triées par date croissante
+                cle = (date.fromisoformat(ligne["date"]).weekday(), ligne["heure_debut"], ligne["heure_fin"],
+                       ligne["matiere"], ligne["salle"], ligne["type_seance"], ligne["groupe"])
+                if cle not in creneaux or creneaux[cle]["date"] < dimanche:
+                    creneaux[cle] = dict(ligne)
+
             resultat = []
 
-            for ligne in lignes:
-                seance = dict(ligne)
+            for seance in creneaux.values():
                 jour = date.fromisoformat(seance.pop("date"))
                 seance["jour"] = JOURS[jour.weekday()]
                 seance["groupe"] = seance["groupe"] or "Aucun groupe"

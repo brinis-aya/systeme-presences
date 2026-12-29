@@ -174,7 +174,9 @@ def test_la_carte_td_ouvre_la_fiche_du_td(base):
     page = FaussePage()
     v = SaisiePresenceView(page, 1)
     par_cle(v.racine, "liste-M1 ISI G1-Algo-TD").on_click(None)
-    assert "Algo • TD" in textes(v.racine) and "Aucune séance n'a encore eu lieu." in textes(v.racine)
+    contenu = textes(v.racine)
+    assert "Algo • TD" in contenu and "Aucune séance n'a encore eu lieu." in contenu
+    assert any(n in t for t in contenu for n in ("AMRANI", "BENALI"))      # étudiants visibles sans date
 
 
 def test_retour_aux_listes(base):
