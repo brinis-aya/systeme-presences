@@ -274,6 +274,7 @@ class EcranListe:
             self._barre(outils),
             self.bandeau,
             ft.Container(expand=True, bgcolor=Couleurs.CARTE, border_radius=Rayons.GRAND, shadow=ombre_carte(),
+                         on_size_change=self._redimensionner, size_change_interval=100,
                          border=ft.Border.all(1, Couleurs.BORDURE), padding=Espaces.M,
                          content=ft.Column(expand=True, spacing=Espaces.S, controls=[
                              ft.Row(controls=[ft.Text(c.nom, size=16, weight=ft.FontWeight.BOLD, color=Couleurs.TEXTE, expand=True), self.compteur]),
@@ -295,15 +296,30 @@ class EcranListe:
                               controls=[champ]) for champ in champs])),
             *boutons])
 
-    def _tient_en_largeur(self, avec_actions: bool) -> bool:
-        """Estimation de la largeur naturelle du tableau, comparée à la place disponible menu ouvert."""
-        fenetre = self._page.width if isinstance(self._page.width, (int, float)) else 0
+    def _largeur_naturelle(self, avec_actions: bool) -> float:
+        """Estimation de la largeur qu'occupent les colonnes sans étirement."""
         lignes = self.lignes[:LIGNES_AFFICHEES_MAX]
         largeur = sum(28 + 7.5 * max([len(col.titre), *(len(str(l.get(col.cle) or "")) for l in lignes)])
                       for col in self.config.colonnes)
         if avec_actions:
             largeur += 28 + 40 * (bool(self.config.modifier) + bool(self.config.supprimer) + len(self.config.actions))
-        return largeur <= (fenetre or 1280) - 360               # menu, marges et bords de la carte
+        return largeur
+
+    def _tient_en_largeur(self, avec_actions: bool) -> bool:
+        place = getattr(self, "largeur_carte", 0)
+        if not place:                                        # carte pas encore mesurée
+            fenetre = self._page.width if isinstance(self._page.width, (int, float)) else 0
+            place = (fenetre or 1280) - 360
+        return self._largeur_naturelle(avec_actions) <= place
+
+    def _redimensionner(self, e) -> None:
+        """Largeur réelle de la carte : change à l'ouverture du menu et avec la fenêtre."""
+        avec_actions = bool(self.config.modifier or self.config.supprimer or self.config.actions)
+        avant = self._tient_en_largeur(avec_actions)
+        self.largeur_carte = e.width - 2 * Espaces.M
+        if self.lignes and self._tient_en_largeur(avec_actions) != avant:
+            self.zone_tableau.content = self._tableau()
+            self._page.update()
 
     def _tableau(self) -> ft.Control:
         c = self.config
