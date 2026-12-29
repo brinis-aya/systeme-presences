@@ -3,7 +3,9 @@ Les règles sont dans serveur_local/services ; ici uniquement des lectures et de
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime
 
+from commun.repositories.planning import generer
 from commun.repositories.agent_repository import PERSONNES
 from commun.repositories.base import GROUPES_DE_LA_SEANCE, Depot, duree
 
@@ -21,6 +23,10 @@ _POINT = """SELECT p.idpoint AS id, p.nom AS identifiant, p.statut = 'ACTIF' AS 
 
 class ServeurLocalRepository(Depot):
     # ---------- lectures pour la décision ---------------------------------------------------------------
+    def generer_seances(self, instant: datetime) -> None:
+        with self._transaction() as cx:
+            generer(cx, instant)
+
     def seuils(self) -> sqlite3.Row | None:
         """shortcut: seuils du premier responsable qui en a réglé ; à relier au département quand il y en aura plusieurs."""
         return self._un(f"SELECT * FROM seuil WHERE idresponsable IN ({_RESPONSABLES}) ORDER BY idresponsable LIMIT 1")

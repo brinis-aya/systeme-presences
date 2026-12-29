@@ -1,146 +1,184 @@
-"""Emploi du temps du Responsable (EF-23, UC14) : séances datées, conflits (RG-11), import."""
+"""Emploi du temps du Responsable : validation d'une séance, contrôle des conflits, imports.
+
+Règles reprises de la version TypeScript de référence : deux séances se chevauchent si même jour et
+heure_debut < heure_fin de l'autre. Conflit de salle, puis d'enseignant, puis de groupe (ordre du message).
+"""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+import re
 
-from app_admin.services.communs import ErreurMetier as ErreurFormat, date_fr, lire_date
-from app_admin.services.emploi_du_temps_service import EmploiDuTempsService, lire_heure
-from app_responsable.services.tableau_de_bord_service import jour_de, maintenant
+from app_responsable.services.tableau_de_bord_service import JOURS_DE_COURS
 from commun.metier import Apercu, ErreurMetier, obligatoire
 from commun.models.compte import CompteResponsable
-from commun.repositories.seances_repository import SeancesRepository
-from commun.utils.texte import entier
+from commun.repositories.pedagogie_repository import PedagogieRepository
+from commun.utils.texte import cle_comparaison, entier
 
-TYPES = (("COURS", "Cours"), ("TD", "TD"), ("TP", "TP"))
-ETATS = {"PLANIFIEE": "Planifiée", "OUVERTE": "Ouverte", "ENSEIGNANT_ABSENT": "Enseignant absent", "TERMINEE": "Terminée"}
-VENDREDI = 4
-
-
-def debut_semaine(jour: date) -> date:
-    """Le dimanche de la semaine du jour donné."""
-    return jour - timedelta(days=(jour.weekday() + 1) % 7)
+HEURE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+ALIAS_TYPES = {"cours": "COUR", "cour": "COUR", "c": "COUR", "td": "TD", "tp": "TP"}
+CHAMPS_OBLIGATOIRES = (("jour", "Jour"), ("heure_debut", "Heure de début"), ("heure_fin", "Heure de fin"),
+                       ("enseignant_id", "Enseignant"), ("matiere_id", "Matière"), ("salle_id", "Salle"),
+                       ("type_id", "Type"), ("liste_id", "Groupe"))
 
 
-def modifiable(s: dict) -> bool:
-    """Seule une séance planifiée, à venir et sans aucune trace peut être modifiée ou supprimée."""
-    return (s["etat"] == "PLANIFIEE" and not s["utilisee"]
-            and f"{s['date']} {s['heure_debut']}" > maintenant().strftime("%Y-%m-%d %H:%M"))
-
-
-def _ids(texte: str | None) -> set[int]:
-    return {int(x) for x in (texte or "").split(",") if x}
-
-
-def _conflit(a: dict, b: dict) -> str | None:
-    if not (a["date"] == b["date"] and a["heure_debut"] < b["heure_fin"] and b["heure_debut"] < a["heure_fin"]):
+def normaliser_heure(brut: str) -> str | None:
+    """« 8:00 », « 8h00 » ou « 08:00 » -> « 08:00 » ; None si invalide."""
+    m = re.match(r"^(\d{1,2})\s*[:hH]\s*(\d{2})?$", brut.strip())
+    if not m:
         return None
-    if a["salle_id"] == b["salle_id"]:
-        return "la salle"
-    if a["enseignant_id"] == b["enseignant_id"]:
-        return "l'enseignant"
-    if a["groupes"] & b["groupes"]:
-        return "le groupe"
-    return None
+    heure, minute = int(m.group(1)), int(m.group(2) or 0)
+    if heure > 23 or minute > 59:
+        return None
+    return f"{heure:02d}:{minute:02d}"
 
 
-def _message(objet: str, autre: dict) -> str:
-    return (f"Conflit : {objet} a déjà une séance le {date_fr(autre['date'])} "
-            f"de {autre['heure_debut']} à {autre['heure_fin']} (RG-11).")
+def _chevauchent(a: dict, b: dict) -> bool:
+    return a["jour"] == b["jour"] and a["heure_debut"] < b["heure_fin"] and b["heure_debut"] < a["heure_fin"]
+
+
+def _resume(candidat: dict, matiere: str) -> str:
+    return f"{matiere} ({candidat['jour']} {candidat['heure_debut']}-{candidat['heure_fin']})"
 
 
 class SeancesService:
-    def __init__(self, repo: SeancesRepository | None = None):
-        self._repo = repo or SeancesRepository()
+    def __init__(self, repo: PedagogieRepository | None = None):
+        self._repo = repo or PedagogieRepository()
 
-    def choix(self, quoi: str) -> list[tuple[str, str]]:
-        return [(str(r["id"]), r["nom"]) for r in self._repo.choix(quoi)]
+    def lister(self, filtres: dict) -> list[dict]:
+        return [dict(r) for r in self._repo.lister_seances(
+            groupe_id=entier(filtres.get("groupe")), enseignant_id=entier(filtres.get("enseignant")),
+            salle_id=entier(filtres.get("salle")), matiere_id=entier(filtres.get("matiere")),
+            niveau_id=entier(filtres.get("niveau")))]
 
-    def _existantes(self, debut: str, fin: str) -> list[dict]:
-        return [dict(r) | {"groupes": _ids(r["groupes_ids"])} for r in self._repo.entre(debut, fin)]
+    def conflits_existants(self) -> list[str]:
+        """Conflits déjà présents dans la base (indicateur pour le responsable, ne bloque rien)."""
+        seances = [dict(r) for r in self._repo.lister_seances()]
+        messages = []
+        for i, a in enumerate(seances):
+            for b in seances[i + 1:]:
+                if not _chevauchent(a, b):
+                    continue
+                plage = f"{a['jour']} {a['heure_debut']}–{a['heure_fin']}"
+                if a["salle_id"] == b["salle_id"]:
+                    messages.append(f"Salle « {a['salle']} » : {a['matiere']} et {b['matiere']} ({plage})")
+                elif a["enseignant_id"] == b["enseignant_id"]:
+                    messages.append(f"{a['enseignant']} : {a['matiere']} et {b['matiere']} ({plage})")
+                elif a["liste_id"] == b["liste_id"]:
+                    messages.append(f"Groupe « {a['groupe']} » : {a['matiere']} et {b['matiere']} ({plage})")
+        return messages
 
-    def lister(self, dimanche: date, filtres: dict) -> list[dict]:
-        groupe, enseignant, salle = (entier(filtres.get(c)) for c in ("groupe", "enseignant", "salle"))
-        lignes = []
-        for s in self._existantes(dimanche.isoformat(), (dimanche + timedelta(days=6)).isoformat()):
-            if (groupe and groupe not in s["groupes"]) or (enseignant and enseignant != s["enseignant_id"]) \
-                    or (salle and salle != s["salle_id"]):
+    def seances_en_conflit(self) -> set[int]:
+        """Identifiants des séances qui se chevauchent avec une autre (salle, enseignant ou groupe)."""
+        seances = [dict(r) for r in self._repo.lister_seances()]
+        ids: set[int] = set()
+        for i, a in enumerate(seances):
+            for b in seances[i + 1:]:
+                if _chevauchent(a, b) and (a["salle_id"] == b["salle_id"] or a["enseignant_id"] == b["enseignant_id"]
+                                           or a["liste_id"] == b["liste_id"]):
+                    ids.update((a["id"], b["id"]))
+        return ids
+
+    @staticmethod
+    def _conflit(candidat: dict, existantes: list[dict], exclure_id: int | None = None) -> str | None:
+        for ex in existantes:
+            if exclure_id is not None and ex.get("id") == exclure_id:
                 continue
-            # les clés date_saisie, groupes_choisis, type_code... pré-remplissent le formulaire
-            lignes.append(s | {"jour": jour_de(date.fromisoformat(s["date"])), "date_fr": date_fr(s["date"]),
-                               "date_saisie": date_fr(s["date"]), "groupes_choisis": sorted(s["groupes"]),
-                               "type_libelle": dict(TYPES)[s["type"]], "etat_libelle": ETATS[s["etat"]],
-                               "modifiable": modifiable(s)})
-        return lignes
+            if not _chevauchent(candidat, ex):
+                continue
+            plage = f"{ex['jour']} {ex['heure_debut']}–{ex['heure_fin']}"
+            if ex["salle_id"] == candidat["salle_id"]:
+                return f"Conflit de salle : la salle « {ex['salle']} » est déjà occupée ({ex['matiere']}, {plage})."
+            if ex["enseignant_id"] == candidat["enseignant_id"]:
+                return f"Conflit d'enseignant : {ex['enseignant']} enseigne déjà ({ex['matiere']}, {plage})."
+            if ex["liste_id"] == candidat["liste_id"]:
+                return f"Conflit de groupe : le groupe « {ex['groupe']} » a déjà séance ({ex['matiere']}, {plage})."
+        return None
 
-    def _candidat(self, v: dict) -> dict:
-        obligatoire(v, ("date_saisie", "Date"), ("heure_debut", "Heure de début"), ("heure_fin", "Heure de fin"),
-                    ("matiere_id", "Matière"), ("type", "Type"), ("enseignant_id", "Enseignant"), ("salle_id", "Salle"))
-        if not v.get("groupes_choisis"):
-            raise ErreurMetier("Champ(s) obligatoire(s) manquant(s) : au moins un groupe.")
-        try:
-            jour = date.fromisoformat(lire_date(v["date_saisie"], "Date"))
-        except ErreurFormat as e:
-            raise ErreurMetier(str(e)) from None
-        debut, fin = lire_heure(v["heure_debut"]), lire_heure(v["heure_fin"])
-        if not debut or not fin or debut >= fin:
-            raise ErreurMetier("Créneau invalide : format HH:MM, et le début doit précéder la fin.")
-        if jour.weekday() == VENDREDI:
-            raise ErreurMetier("Aucune séance ne peut être programmée le vendredi.")
-        if datetime.fromisoformat(f"{jour.isoformat()} {debut}") <= maintenant():
-            raise ErreurMetier("La séance doit être dans le futur.")
-        return {"date": jour.isoformat(), "heure_debut": debut, "heure_fin": fin, "type": v["type"],
-                "matiere_id": int(v["matiere_id"]), "enseignant_id": int(v["enseignant_id"]),
-                "salle_id": int(v["salle_id"]), "groupes": {int(g) for g in v["groupes_choisis"]}}
+    def _candidat(self, valeurs: dict) -> dict:
+        obligatoire(valeurs, *CHAMPS_OBLIGATOIRES)
+        jour = str(valeurs["jour"]).strip()
+        if jour not in JOURS_DE_COURS:
+            raise ErreurMetier("Jour invalide : choisissez un jour de la semaine de cours.")
+        debut, fin = str(valeurs["heure_debut"]).strip(), str(valeurs["heure_fin"]).strip()
+        if not (HEURE.match(debut) and HEURE.match(fin)) or debut >= fin:
+            raise ErreurMetier("Créneau horaire invalide : l'heure de début doit précéder l'heure de fin (format HH:MM).")
+        ids = {cle: entier(valeurs[cle]) for cle in ("enseignant_id", "matiere_id", "salle_id", "type_id", "liste_id")}
+        if None in ids.values():
+            raise ErreurMetier("Une des références de la séance est invalide.")
+        return {"jour": jour, "heure_debut": debut, "heure_fin": fin, **ids}
 
-    def _enregistrer(self, acteur: CompteResponsable, valeurs: dict, id_: int | None) -> str:
-        s = self._candidat(valeurs)
-        for autre in self._existantes(s["date"], s["date"]):
-            objet = autre["id"] != id_ and _conflit(s, autre)
-            if objet:
-                raise ErreurMetier(_message(objet, autre))
-        self._repo.enregistrer(acteur, s, id_, f"{date_fr(s['date'])} {s['heure_debut']}-{s['heure_fin']}")
-        return "Séance enregistrée."
+    def _verifier(self, candidat: dict, exclure_id: int | None = None) -> None:
+        conflit = self._conflit(candidat, [dict(r) for r in self._repo.lister_seances()], exclure_id)
+        if conflit:
+            raise ErreurMetier(conflit)
+
+    def _nom_matiere(self, matiere_id: int) -> str:
+        matiere = self._repo.matiere(matiere_id)
+        if matiere is None:
+            raise ErreurMetier("Matière introuvable.")
+        return matiere["nom"]
 
     def creer(self, acteur: CompteResponsable, valeurs: dict) -> str:
-        return self._enregistrer(acteur, valeurs, None)
-
-    def _verrou(self, id_: int) -> None:
-        s = self._repo.seance(id_)
-        if s is None:
-            raise ErreurMetier("Séance introuvable.")
-        if not modifiable(dict(s)):
-            raise ErreurMetier("Cette séance a commencé ou possède déjà des enregistrements : elle ne peut plus être changée.")
+        candidat = self._candidat(valeurs)
+        self._verifier(candidat)
+        self._repo.creer_seance(acteur, candidat, _resume(candidat, self._nom_matiere(candidat["matiere_id"])))
+        return "Séance ajoutée à l'emploi du temps."
 
     def modifier(self, acteur: CompteResponsable, ligne: dict, valeurs: dict) -> str:
-        self._verrou(ligne["id"])
-        return self._enregistrer(acteur, valeurs, ligne["id"])
+        id_ = int(ligne["id"])
+        if self._repo.seance(id_) is None:
+            raise ErreurMetier("Séance introuvable.")
+        candidat = self._candidat(valeurs)
+        self._verifier(candidat, exclure_id=id_)
+        self._repo.modifier_seance(acteur, id_, candidat, _resume(candidat, self._nom_matiere(candidat["matiere_id"])))
+        return "Séance modifiée avec succès."
 
     def supprimer(self, acteur: CompteResponsable, ligne: dict) -> str:
-        self._verrou(ligne["id"])
-        self._repo.supprimer(acteur, ligne["id"], f"{ligne['date_fr']} {ligne['heure_debut']} {ligne['matiere']}")
+        resume = f"{ligne['matiere']} ({ligne['jour']} {ligne['heure_debut']}-{ligne['heure_fin']})"
+        self._repo.supprimer_seance(acteur, int(ligne["id"]), resume)
         return "Séance supprimée."
 
     def analyser_import(self, lignes: list[dict]) -> Apercu:
-        """Lecture du fichier comme dans l'administration, plus : conflit de groupe, vendredi et date passée."""
-        lu = EmploiDuTempsService().analyser_import(lignes)
-        apercu = Apercu(erreurs=list(lu.erreurs), ignorees=list(lu.ignorees))
-        acceptees: list[dict] = []
-        limite = maintenant().strftime("%Y-%m-%d %H:%M")
-        for s in lu.valides:
-            objet, autre = next(((o, x) for x in self._existantes(s["date"], s["date"]) + acceptees
-                                 if (o := _conflit(s, x))), (None, None))
-            if date.fromisoformat(s["date"]).weekday() == VENDREDI:
-                apercu.erreurs.append(f"{s['libelle']} : séance un vendredi.")
-            elif f"{s['date']} {s['heure_debut']}" <= limite:
-                apercu.erreurs.append(f"{s['libelle']} : séance dans le passé.")
-            elif objet:
-                apercu.erreurs.append(f"{s['libelle']} : {_message(objet, autre)}")
-            else:
-                acceptees.append(s)
-        apercu.valides = acceptees
+        refs = self._repo.references_import()
+        matieres = {cle_comparaison(r["nom"]): r for r in refs["matiere"]}
+        types = {cle_comparaison(r["valeur"]): r["id"] for r in refs["type"]}
+        enseignants = {}
+        for r in refs["enseignant"]:
+            for cle in (r["username"], r["email"], r["nom"]):
+                enseignants[cle_comparaison(cle)] = r
+        salles = {cle_comparaison(r["nom"]): r for r in refs["salle"]}
+        groupes = {cle_comparaison(r["nom"]): r for r in refs["groupe"]}
+
+        apercu = Apercu()
+        existantes = [dict(r) for r in self._repo.lister_seances()]
+        for numero, brut in enumerate(lignes, start=2):
+            jour = next((j for j in JOURS_DE_COURS if cle_comparaison(j) == cle_comparaison(brut.get("jour"))), None)
+            debut = normaliser_heure(str(brut.get("heure_debut") or ""))
+            fin = normaliser_heure(str(brut.get("heure_fin") or ""))
+            type_brut = str(brut.get("type") or "").strip()
+            type_valeur = ALIAS_TYPES.get(cle_comparaison(type_brut), type_brut.upper())
+            enseignant = enseignants.get(cle_comparaison(brut.get("enseignant")))
+            matiere = matieres.get(cle_comparaison(brut.get("matiere")))
+            salle = salles.get(cle_comparaison(brut.get("salle")))
+            groupe = groupes.get(cle_comparaison(brut.get("groupe")))
+            type_id = types.get(cle_comparaison(type_valeur))
+            if not all([jour, debut, fin, enseignant, matiere, salle, groupe, type_id]):
+                apercu.erreurs.append(f"Ligne {numero} : référence manquante ou invalide.")
+                continue
+            if debut >= fin:
+                apercu.erreurs.append(f"Ligne {numero} : heure de début ({debut}) >= heure de fin ({fin}).")
+                continue
+            candidat = {"jour": jour, "heure_debut": debut, "heure_fin": fin, "enseignant_id": enseignant["id"],
+                        "matiere_id": matiere["id"], "salle_id": salle["id"], "type_id": type_id, "liste_id": groupe["id"]}
+            conflit = self._conflit(candidat, existantes)
+            if conflit:
+                apercu.erreurs.append(f"Ligne {numero} : {conflit}")
+                continue
+            apercu.valides.append(candidat)
+            existantes.append({**candidat, "id": None, "matiere": matiere["nom"], "salle": salle["nom"],
+                               "enseignant": enseignant["nom"], "groupe": groupe["nom"]})
         return apercu
 
     def importer(self, acteur: CompteResponsable, apercu: Apercu) -> str:
-        for s in apercu.valides:
-            self._repo.enregistrer(acteur, s, None, f"import {s['libelle']}")
+        if apercu.valides:
+            self._repo.importer_seances(acteur, apercu.valides)
         return f"{len(apercu.valides)} séance(s) importée(s)."

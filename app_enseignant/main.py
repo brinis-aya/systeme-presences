@@ -15,6 +15,7 @@ import flet as ft
 from app_enseignant.controllers.connexion_controller import ConnexionController
 from app_enseignant.navigation import CLE_TABLEAU_DE_BORD, creer_sections
 from app_enseignant.views.connexion_view import ConnexionView
+from commun.repositories.planning import generer_seances
 from commun.database.connexion import exiger_format_courant
 from commun.utils.coque import CoquePrincipale
 from commun.utils.theme import appliquer_theme
@@ -81,6 +82,7 @@ class Application:
 
 
 def main(page: ft.Page):
+    generer_seances()
     Application(page).demarrer()
 
 

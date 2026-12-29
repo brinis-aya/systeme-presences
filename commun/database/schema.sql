@@ -264,3 +264,23 @@ CREATE TRIGGER IF NOT EXISTS historiqueaction_sans_modification BEFORE UPDATE ON
 BEGIN SELECT RAISE(ABORT, 'L''historique des actions ne peut pas être modifié'); END;
 CREATE TRIGGER IF NOT EXISTS historiqueaction_sans_suppression BEFORE DELETE ON historiqueaction
 BEGIN SELECT RAISE(ABORT, 'L''historique des actions ne peut pas être supprimé'); END;
+
+-- Semaine type du responsable (sans dates) ; les séances datées de `seance` en sont générées.
+CREATE TABLE IF NOT EXISTS planning (
+    idplanning    INTEGER PRIMARY KEY,
+    jour          TEXT NOT NULL CHECK (jour IN ('Dimanche','Lundi','Mardi','Mercredi','Jeudi','Samedi')),
+    heuredebut    TEXT NOT NULL,
+    heurefin      TEXT NOT NULL,
+    type          TEXT NOT NULL CHECK (type IN ('COURS','TD','TP')),
+    idenseignant  INTEGER NOT NULL REFERENCES enseignant(idpersonne),
+    idmatiere     INTEGER NOT NULL REFERENCES matiere(idmatiere),
+    idsalle       INTEGER NOT NULL REFERENCES salle(idsalle),
+    idliste       INTEGER NOT NULL REFERENCES liste(idliste),
+    CHECK (heuredebut < heurefin)
+);
+CREATE TABLE IF NOT EXISTS seanceplanning (
+    idseance    INTEGER PRIMARY KEY REFERENCES seance(idseance) ON DELETE CASCADE,
+    idplanning  INTEGER NOT NULL REFERENCES planning(idplanning) ON DELETE CASCADE,
+    semaine     TEXT NOT NULL,          -- dimanche de la semaine générée
+    UNIQUE (idplanning, semaine)
+);

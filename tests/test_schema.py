@@ -21,8 +21,9 @@ def compter(bd, table, where="1=1", *params):
 
 # ---------- structure et réglages -----------------------------------------
 def test_tables_exactes(bd):
+    TABLES_ATTENDUES_PLANNING = {"planning", "seanceplanning"}     # semaine type du responsable
     noms = {r[0] for r in bd.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-    assert noms == TABLES_ATTENDUES
+    assert noms == TABLES_ATTENDUES | TABLES_ATTENDUES_PLANNING
     assert [r[0] for r in bd.execute("SELECT name FROM sqlite_master WHERE type='view'")] == ["vueetudiant"]
 
 

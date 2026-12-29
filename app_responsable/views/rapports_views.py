@@ -6,23 +6,73 @@ import flet as ft
 from app_admin.services.referentiel_service import ReferentielService
 from app_responsable.contexte import ContexteResponsable
 from app_responsable.services.rapports_service import RapportsService
-from app_responsable.services.seances_service import SeancesService
-from commun.utils.ecran_liste import Colonne, ConfigListe, EcranListe, EcranOnglets, Filtre
+from app_responsable.views.aide import paires, tableau
+from commun.repositories.consultation_repository import ConsultationRepository
+from commun.repositories.pedagogie_repository import PedagogieRepository
+from commun.utils.composants import carte, carte_statistique
+from commun.utils.ecran_liste import Colonne, ConfigListe, EcranListe, EcranOnglets, ErreurMetier, Filtre
+from commun.utils.theme import Couleurs
+
+
+class _EcranRapport(EcranListe):
+    """Liste précédée des indicateurs et des 7 derniers jours, recalculés avec les filtres."""
+
+    def __init__(self, page: ft.Page, ctx: ContexteResponsable, config: ConfigListe, service: RapportsService):
+        self._rapports = service
+        self.entete = ft.Column(spacing=8)
+        super().__init__(page, ctx, config)
+
+    def actualiser(self, mettre_a_jour: bool = True) -> None:
+        try:
+            s = self._rapports.synthese(self.valeurs_filtres())
+        except ErreurMetier:
+            self.entete.controls = []
+        else:
+            cartes = ((ft.Icons.CALENDAR_MONTH_OUTLINED, "Séances", "seances", "dans le périmètre"),
+                      (ft.Icons.PEOPLE_OUTLINE, "Étudiants", "etudiants", "concernés"),
+                      (ft.Icons.CHECK_CIRCLE_OUTLINE, "Présents", "presents", "retards compris"),
+                      (ft.Icons.SCHEDULE, "En retard", "retards", "pointages"),
+                      (ft.Icons.CANCEL_OUTLINED, "Absents", "absents", "pointages"),
+                      (ft.Icons.TRENDING_UP, "Taux de présence", "taux", "présents / total"))
+            jours = s["jours"]
+            self.entete.controls = [
+                ft.Row(wrap=True, spacing=12, run_spacing=12, controls=[
+                    carte_statistique(icone, titre, str(s[cle]), note, Couleurs.PRIMAIRE)
+                    for icone, titre, cle, note in cartes]),
+                carte(ft.Column(spacing=4, controls=[
+                    ft.Text("Présences des 7 derniers jours", weight=ft.FontWeight.BOLD, color=Couleurs.TEXTE),
+                    tableau(("Jour", *[j[0] for j in jours]),
+                            [("Présents", *[j[1] for j in jours]), ("En retard", *[j[2] for j in jours]),
+                             ("Absents", *[j[3] for j in jours])])]))]
+        super().actualiser(mettre_a_jour)
+
+    def construire(self) -> ft.Control:
+        return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=12,
+                         controls=[self.entete, ft.Container(height=520, content=super().construire())])
 
 
 def ecran_rapports(page: ft.Page, ctx: ContexteResponsable) -> ft.Control:
-    s, choix = RapportsService(), SeancesService().choix
+    s, repo = RapportsService(), PedagogieRepository()
+    etudiants = ConsultationRepository()
+
+    def choix(quoi):
+        return paires(repo.choix(quoi))
     periode = (Filtre("du", "Du", aide="JJ/MM/AAAA", largeur=140), Filtre("au", "Au", aide="JJ/MM/AAAA", largeur=140))
-    criteres = (Filtre("matiere", "Matière", lambda: choix("matiere")), Filtre("groupe", "Groupe", lambda: choix("groupe")),
+    criteres = (Filtre("niveau", "Niveau", lambda: choix("niveau")),
+                Filtre("enseignant", "Enseignant", lambda: choix("enseignant")),
+                Filtre("etudiant", "Étudiant", lambda: [(str(e["id"]), f"{e['matricule']} {e['prenom']} {e['nom']}")
+                                                       for e in etudiants.etudiants("")], largeur=240),
+                Filtre("matiere", "Matière", lambda: choix("matiere")), Filtre("groupe", "Groupe", lambda: choix("groupe")),
                 Filtre("salle", "Salle", lambda: choix("salle")), *periode)
 
-    def liste(nom, colonnes, charger, filtres=criteres, recherche="Étudiant (nom ou matricule)"):
-        return EcranListe(page, ctx, ConfigListe(nom=nom, colonnes=colonnes, charger=charger, filtres=filtres,
-                                                 recherche=recherche, vide="Aucune donnée disponible"))
+    def liste(nom, colonnes, charger, filtres=criteres, recherche="Nom ou matricule", indicateurs=True):
+        config = ConfigListe(nom=nom, colonnes=colonnes, charger=charger, filtres=filtres,
+                             recherche=recherche, vide="Aucune donnée disponible")
+        return _EcranRapport(page, ctx, config, s) if indicateurs else EcranListe(page, ctx, config)
 
     def taux(par, titre):
         return liste(f"Taux de présence par {titre.lower()}",
-                     (Colonne("nom", titre), Colonne("presences", "Présences"), Colonne("absences", "Absences"),
+                     (Colonne("nom", titre), Colonne("presences", "Présences"), Colonne("retards", "Dont retards"), Colonne("absences", "Absences"),
                       Colonne("taux", "Taux de présence")),
                      lambda f: s.taux(par, f))
 
@@ -40,7 +90,7 @@ def ecran_rapports(page: ft.Page, ctx: ContexteResponsable) -> ft.Control:
         ("groupe", "Par groupe", ft.Icons.GROUPS_OUTLINED, lambda: taux("groupe", "Groupe")),
         ("salles", "Occupation des salles", ft.Icons.MEETING_ROOM_OUTLINED,
          lambda: liste("Occupation des salles", occupation, s.occupation,
-                       (*periode, Filtre("ouverture", "Ouverture (h/jour)", aide="8", largeur=160)), recherche=None)),
+                       (*periode, Filtre("ouverture", "Ouverture (h/jour)", aide="6", largeur=160)), recherche=None, indicateurs=False)),
     )).construire()
 
 

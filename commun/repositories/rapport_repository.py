@@ -17,6 +17,10 @@ class RapportRepository(Depot):
             """SELECT pr.idetudiant AS etudiant_id, e.matricule, p.nom || ' ' || p.prenom AS etudiant,
                       s.date, substr(s.heuredebut, 1, 5) AS heure, m.idmatiere AS matiere_id, m.nom AS matiere,
                       sa.nom AS salle, pr.statut,
+                      s.idseance AS seance_id, s.idenseignant AS enseignant_id,
+                      (SELECT group_concat(l.idniveau) FROM seanceliste sl JOIN liste l USING(idliste)
+                         JOIN appartenance a ON a.idliste = sl.idliste AND a.idetudiant = pr.idetudiant
+                        WHERE sl.idseance = s.idseance) AS niveaux,
                       (SELECT group_concat(l.nom, ', ') FROM seanceliste sl JOIN liste l USING(idliste)
                          JOIN appartenance a ON a.idliste = sl.idliste AND a.idetudiant = pr.idetudiant
                         WHERE sl.idseance = s.idseance) AS groupe

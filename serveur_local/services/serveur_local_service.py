@@ -161,6 +161,7 @@ class ServeurLocal:
     # ---------- échéances : à appeler à chaque tic d'horloge (idempotent) -------------------------------
     def traiter_echeances(self, instant: datetime) -> None:
         """shortcut: ne traite que la date de `instant` ; un serveur arrêté plusieurs jours devra rattraper les jours manqués."""
+        self._repo.generer_seances(instant)  # séances datées issues de la semaine type
         maintenant, seuils = _texte(instant), self.seuils
         for s in self._repo.seances_du_jour(instant.date().isoformat()):
             debut, fin = _a(s["date"], s["heure_debut"]), _a(s["date"], s["heure_fin"])

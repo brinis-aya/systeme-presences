@@ -13,6 +13,7 @@ from app_responsable.controllers.connexion_controller import ConnexionController
 from app_responsable.views.connexion_view import ConnexionView
 from app_responsable.contexte import ContexteResponsable
 from app_responsable.navigation import sections_pour
+from commun.repositories.planning import generer_seances
 from commun.database.connexion import exiger_format_courant
 from commun.models.compte import CompteResponsable
 from commun.utils.coque import CoquePrincipale
@@ -69,6 +70,7 @@ class Application:
 
 
 def main(page: ft.Page) -> None:
+    generer_seances()
     Application(page).demarrer()
 
 

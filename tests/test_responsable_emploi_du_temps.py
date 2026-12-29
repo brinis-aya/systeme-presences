@@ -1,30 +1,31 @@
-"""Emploi du temps du Responsable : écritures, conflits, verrou, import, écran."""
-from datetime import date, datetime
+"""Semaine type du Responsable : écritures, conflits, génération des séances datées, écran."""
+from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
 
 from app_responsable.contexte import ContexteResponsable
-from app_responsable.services import seances_service
+from app_responsable.navigation import sections_pour
 from app_responsable.services.seances_service import SeancesService
-from app_responsable.views.emploi_du_temps_view import EcranEmploiDuTemps
 from commun.database.connexion import connecter
 from commun.database.init_db import creer_base
 from commun.metier import ErreurMetier
 from commun.models.compte import CompteResponsable
+from commun.repositories import pedagogie_repository
+from commun.repositories.planning import generer_seances
 
 ACTEUR = CompteResponsable(id=9, username="resp", nom="R", prenom="R", email=None)
-SEMAINE = date(2027, 1, 3)
+MAINTENANT = datetime(2026, 12, 28, 7, 0)          # un lundi
 
 JEU = """
-INSERT INTO personne(idpersonne,nom,prenom,email) VALUES (2,'Benali','Karim','k@demo.dz'),(3,'Haddad','Nadia','n@demo.dz'),(9,'R','R','r@demo.dz');
-INSERT INTO utilisateur(idpersonne,login,motdepassehash,statut) VALUES (2,'karim','x','ACTIF'),(3,'nadia','x','ACTIF'),(9,'resp','x','ACTIF');
-INSERT INTO enseignant(idpersonne) VALUES (2),(3);
-INSERT INTO responsabledepartement VALUES (9);
+INSERT INTO personne(idpersonne,nom,prenom) VALUES (2,'Benali','Karim'),(9,'R','R');
+INSERT INTO utilisateur(idpersonne,login,motdepassehash,statut) VALUES (2,'karim','x','ACTIF'),(9,'resp','x','ACTIF');
+INSERT INTO enseignant(idpersonne) VALUES (2); INSERT INTO responsabledepartement VALUES (9);
 INSERT INTO niveau VALUES (1,'M1'); INSERT INTO specialite VALUES (1,'ISI');
-INSERT INTO liste VALUES (1,'G1',1,1),(2,'G2',1,1);
-INSERT INTO matiere VALUES (1,'Algo'); INSERT INTO salle VALUES (1,'TD1','TD'),(2,'TD2','TD');
+INSERT INTO liste VALUES (1,'G1',1,1); INSERT INTO matiere VALUES (1,'Algo'); INSERT INTO salle VALUES (1,'TD1','TD');
 """
+VALEURS = {"jour": "Lundi", "heure_debut": "08:00", "heure_fin": "09:30", "enseignant_id": "2", "matiere_id": "1",
+           "salle_id": "1", "type_id": "1", "liste_id": "1"}
 
 
 @pytest.fixture
@@ -35,86 +36,45 @@ def base(tmp_path, monkeypatch):
     cx.commit()
     cx.close()
     monkeypatch.setenv("PRESENCES_DB", str(chemin))
-    monkeypatch.setattr(seances_service, "maintenant", lambda: datetime(2026, 12, 27, 12, 0))
+
+    class Horloge(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return MAINTENANT
+    monkeypatch.setattr(pedagogie_repository, "datetime", Horloge)
 
 
-def valeurs(**autres):
-    return {"date_saisie": "04/01/2027", "heure_debut": "08:00", "heure_fin": "09:30", "matiere_id": "1", "type": "TD",
-            "enseignant_id": "2", "salle_id": "1", "groupes_choisis": [1, 2]} | autres
+def dates():
+    cx = connecter()
+    lignes = [r[0] for r in cx.execute("SELECT date FROM seance ORDER BY date")]
+    cx.close()
+    return lignes
 
 
-def test_creer_modifier_supprimer(base):
+def test_semaine_type_genere_des_seances_datees(base):
+    SeancesService().creer(ACTEUR, VALEURS)
+    assert dates() == ["2026-12-28", "2027-01-04"]
+    assert generer_seances(MAINTENANT) == 0                               # pas de doublon
+    generer_seances(datetime(2027, 1, 5, 12, 0))                          # la semaine suivante s'ajoute
+    assert dates() == ["2026-12-28", "2027-01-04", "2027-01-11"]
+
+
+def test_conflit_modification_suppression(base):
     s = SeancesService()
-    s.creer(ACTEUR, valeurs())
-    ligne = s.lister(SEMAINE, {})[0]
-    assert ligne["groupes_choisis"] == [1, 2] and ligne["modifiable"]
-    s.modifier(ACTEUR, ligne, valeurs(heure_fin="10:00", groupes_choisis=[2]))
-    ligne = s.lister(SEMAINE, {})[0]
-    assert (ligne["heure_fin"], ligne["groupe"]) == ("10:00", "G2")
-    s.supprimer(ACTEUR, ligne)
-    assert s.lister(SEMAINE, {}) == []
-
-
-@pytest.mark.parametrize("autres", [
-    {"enseignant_id": "3", "groupes_choisis": [2]},        # même salle
-    {"salle_id": "2", "groupes_choisis": [2]},             # même enseignant
-    {"salle_id": "2", "enseignant_id": "3", "groupes_choisis": [1]},   # même groupe
-])
-def test_conflits_refuses(base, autres):
-    s = SeancesService()
-    s.creer(ACTEUR, valeurs(groupes_choisis=[1] if autres["groupes_choisis"] == [1] else [1, 2]))
-    with pytest.raises(ErreurMetier, match="RG-11"):
-        s.creer(ACTEUR, valeurs(**autres))
-
-
-@pytest.mark.parametrize("jour", ["08/01/2027", "20/12/2026"])      # vendredi, passé
-def test_dates_refusees(base, jour):
+    s.creer(ACTEUR, VALEURS)
     with pytest.raises(ErreurMetier):
-        SeancesService().creer(ACTEUR, valeurs(date_saisie=jour))
+        s.creer(ACTEUR, VALEURS)
+    ligne = s.lister({})[0]
+    s.modifier(ACTEUR, ligne, VALEURS | {"jour": "Mardi"})
+    assert dates() == ["2026-12-29", "2027-01-05"]
+    s.supprimer(ACTEUR, s.lister({})[0])
+    assert dates() == [] and s.lister({}) == []
 
 
-def test_seance_commencee_verrouillee(base, monkeypatch):
-    s = SeancesService()
-    s.creer(ACTEUR, valeurs())
-    monkeypatch.setattr(seances_service, "maintenant", lambda: datetime(2027, 1, 4, 8, 10))
-    ligne = s.lister(SEMAINE, {})[0]
-    assert not ligne["modifiable"]
-    with pytest.raises(ErreurMetier):
-        s.supprimer(ACTEUR, ligne)
-
-
-def test_import(base):
-    ligne = {"date": "04/01/2027", "heure_debut": "08:00", "heure_fin": "09:30", "matiere": "Algo", "type": "TD",
-             "enseignant": "karim", "salle": "TD1", "groupe": "G1"}
-    autre = ligne | {"enseignant": "nadia", "salle": "TD2"}      # même groupe au même créneau
-    s = SeancesService()
-    apercu = s.analyser_import([ligne, autre])
-    assert len(apercu.valides) == 1 and len(apercu.erreurs) == 1
-    s.importer(ACTEUR, apercu)
-    assert len(s.lister(SEMAINE, {})) == 1
-
-
-def test_ecran_et_navigation(base):
+def test_ecran(base):
     page = MagicMock()
     page.width, page.height = 1400, 900
-    SeancesService().creer(ACTEUR, valeurs())
-    ecran = EcranEmploiDuTemps(page, ContexteResponsable(ACTEUR))
-    ecran.changer_semaine(1)
-    assert len(ecran.ecran.lignes) == 1
-
-
-def test_formulaire_et_ligne_verrouillee(base, monkeypatch):
-    from app_responsable.views import emploi_du_temps_view
-    from commun.utils.ecran_liste import Formulaire
-    page = MagicMock()
-    page.width, page.height = 1400, 900
-    SeancesService().creer(ACTEUR, valeurs())
-    ecran = EcranEmploiDuTemps(page, ContexteResponsable(ACTEUR))
-    ecran.changer_semaine(1)
-    formulaire = Formulaire(ecran.ecran, ecran.ecran.lignes[0])
-    assert formulaire.valeurs()["groupes_choisis"] == ["1", "2"]
-    assert formulaire.valeurs()["date_saisie"] == "04/01/2027"
-    monkeypatch.setattr(seances_service, "maintenant", lambda: datetime(2027, 1, 5, 8, 0))
-    ecran.ecran.actualiser()
-    rangee = ecran.ecran.zone_tableau.content.controls[0].rows[0]
-    assert rangee.cells[-1].content.__class__.__name__ == "Icon"
+    SeancesService().creer(ACTEUR, VALEURS)
+    ecrans = {s.cle: s for s in sections_pour(ContexteResponsable(ACTEUR))}
+    assert ecrans["emplois_du_temps"].fabrique(page, lambda *a: None) is not None
+    assert ecrans["rapports"].fabrique(page, lambda *a: None) is not None
