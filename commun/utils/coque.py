@@ -146,9 +146,9 @@ class CoquePrincipale:
                                           controls=[self._cadre_sidebar, zone_principale])
 
     # ---------- sidebar ----------------------------------------------------------------------
-    def _sidebar(self) -> ft.Control:
-        replie = self.replie and self._mode != "mobile"
-        entete = ft.Container(
+    def _entete(self, replie: bool) -> ft.Control:
+        """Logo et nom du système en haut du menu."""
+        return ft.Container(
             height=HAUTEUR_BARRE, padding=ft.Padding.symmetric(horizontal=18 if not replie else 0),
             alignment=ft.Alignment.CENTER if replie else ft.Alignment.CENTER_LEFT,
             content=pastille_logo(taille=40) if replie else ft.Row(spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
@@ -157,6 +157,10 @@ class CoquePrincipale:
                     ft.Text(self._nom_systeme, size=15, weight=ft.FontWeight.BOLD, color=Couleurs.BLANC, no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS),
                     ft.Text(self._role, size=11, color=BLANC_DOUX, no_wrap=True)])]),
         )
+
+    def _sidebar(self) -> ft.Control:
+        replie = self.replie and self._mode != "mobile"
+        entete = self._entete(replie)
         elements: list[ft.Control] = []
         for groupe, sections in grouper(self._sections):
             if groupe and not replie:

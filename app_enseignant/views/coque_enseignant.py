@@ -1,4 +1,4 @@
-"""Barre supérieure de l'Enseignant selon la maquette ; le menu est celui de la coque commune."""
+"""Barre supérieure de l'Enseignant selon la maquette ; le menu est celui de la coque commune, avec son propre en-tête."""
 from __future__ import annotations
 
 import flet as ft
@@ -16,6 +16,16 @@ class CoqueEnseignant(CoquePrincipale):
     def _remplir(self) -> None:
         super()._remplir()
         self._racine.bgcolor = s.FOND
+
+    def _entete(self, replie: bool) -> ft.Control:
+        """Logo de la faculté et nom du système, centrés en haut du menu."""
+        logo = ft.Image(src=s.image("logo.png"), width=48 if replie else 96, fit=ft.BoxFit.CONTAIN)
+        return ft.Container(
+            padding=ft.Padding(8, 16, 8, 10), alignment=ft.Alignment.CENTER, key="entete-menu",
+            content=ft.Column(tight=True, spacing=8, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                logo,
+                *([] if replie else [ft.Text("Système de\nGestion des Présences", size=14.5, color=ft.Colors.WHITE,
+                                             weight=ft.FontWeight.BOLD, text_align=ft.TextAlign.CENTER)])]))
 
     def _barre_superieure(self, section: Section) -> ft.Control:
         mobile = self._mode == "mobile"
