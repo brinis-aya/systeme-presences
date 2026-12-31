@@ -21,14 +21,15 @@ CLE_EMPLOI_DU_TEMPS = "emploi_du_temps"
 CLE_ETUDIANTS = "etudiants"
 CLE_SAISIE_PRESENCE = "saisie_presence"
 CLE_PROFIL = "profil"
+CLE_NOTIFICATIONS = "notifications"
 
-CLES = (CLE_TABLEAU_DE_BORD, CLE_EMPLOI_DU_TEMPS, CLE_ETUDIANTS, CLE_SAISIE_PRESENCE, CLE_PROFIL)
+CLES = (CLE_TABLEAU_DE_BORD, CLE_EMPLOI_DU_TEMPS, CLE_SAISIE_PRESENCE, CLE_ETUDIANTS, CLE_NOTIFICATIONS, CLE_PROFIL)
 
 
 def _fabrique_tableau_de_bord(id_enseignant: int) -> Callable[[ft.Page, Callable[[str], None]], ft.Control]:
     def fabrique(page: ft.Page, naviguer: Callable[[str], None]) -> ft.Control:
         from app_enseignant.views.tableau_de_bord_view import creer_tableau_de_bord
-        return creer_tableau_de_bord(page, id_enseignant)
+        return creer_tableau_de_bord(page, id_enseignant, naviguer)
     return fabrique
 
 
@@ -59,6 +60,14 @@ def _fabrique_profil(id_enseignant):
 
     return fabrique
 
+def _fabrique_notifications(id_enseignant):
+    def fabrique(page, naviguer):
+        from app_enseignant.views.notifications_view import creer_notifications
+        return creer_notifications(page, id_enseignant)
+
+    return fabrique
+
+
 def creer_sections(id_enseignant: int) -> tuple[Section, ...]:
     """Sections du menu de l'enseignant `id_enseignant`, dans l'ordre d'affichage."""
     return (
@@ -83,6 +92,16 @@ def creer_sections(id_enseignant: int) -> tuple[Section, ...]:
             fabrique=_fabrique_emploi_du_temps(id_enseignant),
         ),
         Section(
+            cle=CLE_SAISIE_PRESENCE,
+            libelle="Saisie des présences",
+            titre="Listes de présence",
+            sous_titre="Choisissez une liste pour consulter et corriger les présences",
+            icone=ft.Icons.FACT_CHECK_OUTLINED,
+            groupe="Présences",
+            perimetre="Cartes de vos listes, puis fiche de présence par matière et type (P / R / A), avec correction et export.",
+            fabrique=_fabrique_saisie_presence(id_enseignant),
+        ),
+        Section(
             cle=CLE_ETUDIANTS,
             libelle="Mes étudiants",
             titre="Mes étudiants",
@@ -93,14 +112,13 @@ def creer_sections(id_enseignant: int) -> tuple[Section, ...]:
             fabrique=_fabrique_etudiants(id_enseignant),
         ),
         Section(
-            cle=CLE_SAISIE_PRESENCE,
-            libelle="Listes de présence",
-            titre="Listes de présence",
-            sous_titre="Choisissez une liste pour consulter et corriger les présences",
-            icone=ft.Icons.FACT_CHECK_OUTLINED,
-            groupe="Présences",
-            perimetre="Cartes de vos listes, puis fiche de présence par matière et type (P / R / A), avec correction et export.",
-            fabrique=_fabrique_saisie_presence(id_enseignant),
+            cle=CLE_NOTIFICATIONS,
+            libelle="Notifications",
+            titre="Notifications",
+            sous_titre="Alertes liées à vos séances",
+            icone=ft.Icons.NOTIFICATIONS_OUTLINED,
+            groupe="Compte",
+            fabrique=_fabrique_notifications(id_enseignant),
         ),
         Section(
             cle=CLE_PROFIL,

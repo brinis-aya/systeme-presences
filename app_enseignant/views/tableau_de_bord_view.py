@@ -1,41 +1,57 @@
-"""Tableau de bord de l'Enseignant : statistiques de présence de ses propres étudiants.
+"""Accueil de l'Enseignant selon la maquette ; uniquement des données lues dans la base.
 
-Même identité visuelle que le tableau de bord du Responsable (cartes, sections, graphiques partagés).
-Affiche uniquement des données lues dans SQLite via le contrôleur ; actualisation toutes les 60 secondes.
+Actualisation toutes les 60 secondes.
 """
 from __future__ import annotations
 
 import asyncio
+import math
+from datetime import date, datetime, timedelta
+from typing import Callable
 
 import flet as ft
+import flet.canvas as cv
 
-from app_enseignant.controllers.tableau_de_bord_controller import TableauDeBordController, date_en_francais
-from app_enseignant.models.tableau_de_bord import DonneesTableauDeBordEnseignant, EtudiantAbsences, SeanceAVenir
-from commun.utils.composants import (
-    ZoneVivante, afficher_bandeau, bandeau_message, carte_statistique, etat_vide, icone_teintee, pastille, section,
-)
-from commun.utils.graphiques import barres_horizontales, colonnes, jauge_presence
-from commun.utils.theme import Couleurs, Espaces, Rayons
+from app_enseignant.controllers.tableau_de_bord_controller import TableauDeBordController
+from app_enseignant.repositories.accueil_repository import AccueilRepository
+from app_enseignant.views import style as s
+from commun.utils.composants import ZoneVivante, afficher_bandeau, bandeau_message
 
 INTERVALLE_ACTUALISATION_S = 60
-HAUTEUR_GRAPHIQUE = 215      # même hauteur pour les trois graphiques alignés
+JOURS = ("Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim")
+JOURS_LONGS = ("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche")
+PERIODES = {"semaine": "Cette semaine", "mois": "Ce mois", "tout": "Depuis le début"}
+# (libellé, icône, section ouverte) : les six accès, tous vers des écrans existants
+ACCES = (("Saisir\nles présences", ft.Icons.CHECK_CIRCLE_OUTLINE, "saisie_presence"),
+         ("Consulter\nmes étudiants", ft.Icons.GROUPS, "etudiants"),
+         ("Mon emploi\ndu temps", ft.Icons.CALENDAR_MONTH, "emploi_du_temps"),
+         ("Exporter\nles présences", ft.Icons.DOWNLOAD, "saisie_presence"),
+         ("Notifications", ft.Icons.NOTIFICATIONS, "notifications"),
+         ("Mon profil", ft.Icons.PERSON, "profil"))
 
-TYPES_DE_COURS = {   # icône et couleur par type (TD / TP / autres), comme chez le Responsable
-    "TD": (ft.Icons.EDIT_OUTLINED, Couleurs.AVERTISSEMENT),
-    "TP": (ft.Icons.COMPUTER_OUTLINED, Couleurs.SUCCES),
-}
+
+def _col(**parts) -> dict:
+    return {"xs": 12, **parts}
 
 
-def _colonnes(*, xs=12, sm=None, lg=None, xl=None) -> dict:
-    return {k: v for k, v in (("xs", xs), ("sm", sm), ("lg", lg), ("xl", xl)) if v is not None}
+def _carte(contenu: ft.Control, *, hauteur: int | None = None, fond: str = s.CARTE, cle: str | None = None) -> ft.Container:
+    return ft.Container(key=cle, content=contenu, height=hauteur, bgcolor=fond, padding=16, border_radius=14,
+                        border=ft.Border.all(1, s.BORD))
+
+
+def _texte(valeur: str, taille: float = 13, couleur: str = s.ENCRE, gras: bool = False, **options) -> ft.Text:
+    return ft.Text(valeur, size=taille, color=couleur, weight=ft.FontWeight.BOLD if gras else None, **options)
 
 
 class TableauDeBordView:
-    def __init__(self, page: ft.Page, controller: TableauDeBordController):
+    def __init__(self, page: ft.Page, controller: TableauDeBordController, id_enseignant: int,
+                 naviguer: Callable[[str], None] | None = None, accueil: AccueilRepository | None = None):
         self._page, self._controller = page, controller
-        self._actif = False
-        self._tache = None
-        self._corps = ft.Column(spacing=Espaces.L, controls=[])
+        self._id, self._naviguer = id_enseignant, naviguer or (lambda cle: None)
+        self._accueil = accueil or AccueilRepository()
+        self.periode = "semaine"
+        self._actif, self._tache = False, None
+        self._corps = ft.Column(spacing=14, controls=[])
         self.racine = ZoneVivante(expand=True, on_monte=self._demarrer, on_demonte=self._arreter,
                                   content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=[self._corps]))
         self.actualiser_sync()
@@ -67,134 +83,195 @@ class TableauDeBordView:
                 break
             await self._actualiser()
 
-    # ---------- construction ------------------------------------------------------------------------------
+    def choisir_periode(self, periode: str) -> None:
+        self.periode = periode
+        self.actualiser_sync()
+        self._page.update()
+
+    # ---------- construction ----------------------------------------------------------------------
     def _construire(self, resultat) -> list[ft.Control]:
         if resultat.donnees is None:
             bandeau = bandeau_message()
             afficher_bandeau(bandeau, resultat.erreur or "Erreur lors du chargement", succes=False)
-            return [bandeau, etat_vide(ft.Icons.ERROR_OUTLINE, "Les statistiques sont indisponibles pour le moment")]
+            return [bandeau]
         d = resultat.donnees
+        jour = d.instant.date()
+
+        def rangee(*elements: tuple[dict, ft.Control]) -> ft.Control:
+            return ft.ResponsiveRow(spacing=14, run_spacing=14,
+                                    controls=[ft.Container(col=c, content=x) for c, x in elements])
+
         return [
-            self._entete(d),
-            self._cartes(d),
-            ft.ResponsiveRow(spacing=Espaces.L, run_spacing=Espaces.L, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
-                ft.Container(col=_colonnes(lg=7), content=self._section_seances(d)),
-                ft.Container(col=_colonnes(lg=5), content=self._section_alertes(d)),
-            ]),
-            ft.ResponsiveRow(spacing=Espaces.L, run_spacing=Espaces.L, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
-                ft.Container(col=_colonnes(sm=12, lg=4), content=self._graphique_matieres(d)),
-                ft.Container(col=_colonnes(sm=12, lg=4), content=self._graphique_evolution(d)),
-                ft.Container(col=_colonnes(sm=12, lg=4), content=self._graphique_presences(d)),
-            ]),
-            self._section_absents(d),
-            self._pied(),
-            ft.Container(height=Espaces.L),
+            ft.Row(controls=[ft.Image(src=s.image("banniere.png"), expand=True, fit=ft.BoxFit.FIT_WIDTH,
+                                      border_radius=14)]),
+            self._indicateurs(d, jour),
+            rangee((_col(md=12, lg=4), self._emploi(jour)), (_col(md=6, lg=4), self._acces()),
+                   (_col(md=6, lg=4), self._statistiques(jour))),
+            rangee((_col(lg=6), self._prochaines(d)), (_col(lg=6), self._activite(d.instant))),
+            rangee((_col(lg=6), self._absences("Alertes d'absences", d.alertes, f"Aucun étudiant n'a atteint "
+                    f"{d.seuil_alerte} absences", "section-alertes")),
+                   (_col(lg=6), self._absences("Étudiants les plus absents", d.etudiants_plus_absents,
+                                               "Aucune absence enregistrée", "section-absents"))),
+            ft.Container(height=8),
         ]
 
-    def _entete(self, d: DonneesTableauDeBordEnseignant) -> ft.Control:
-        return ft.Row(vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-            ft.Icon(ft.Icons.CALENDAR_TODAY_OUTLINED, color=Couleurs.PRIMAIRE, size=18),
-            ft.Text(date_en_francais(d.instant), size=15, weight=ft.FontWeight.W_600, color=Couleurs.TEXTE, key="date-du-jour"),
-            ft.Container(expand=True),
-            ft.Text(f"Mis à jour à {d.heure}", size=12, color=Couleurs.TEXTE_DOUX, key="heure-maj"),
-        ])
+    def _indicateurs(self, d, jour: date) -> ft.Control:
+        plus = self._accueil.indicateurs(self._id, jour)
+        st = d.statistiques
+        cartes = (("carte-etudiants", ft.Icons.GROUPS, "#8B6CEB", str(st.etudiants), "Étudiants"),
+                  ("carte-seances", ft.Icons.CALENDAR_MONTH, s.BLEU, str(plus["seances_mois"]), "Séances ce mois"),
+                  ("carte-taux", ft.Icons.CHECK_CIRCLE, s.VERT,
+                   f"{st.taux_presence}%" if st.taux_presence is not None else "—", "Taux de présence"),
+                  ("carte-presents", ft.Icons.BAR_CHART, s.ORANGE, str(plus["presents_jour"]), "Présences aujourd'hui"))
+        return ft.ResponsiveRow(spacing=14, run_spacing=14, controls=[
+            ft.Container(col=_col(sm=6, lg=3), content=_carte(ft.Row(spacing=16, controls=[
+                ft.Container(width=56, height=56, border_radius=28, bgcolor=couleur, alignment=ft.Alignment.CENTER,
+                             content=ft.Icon(icone, color=ft.Colors.WHITE, size=28)),
+                ft.Column(spacing=0, expand=True, controls=[
+                    _texte(valeur, 28, gras=True, key=f"{cle}-valeur"), _texte(libelle, 13)])]),
+                cle=cle, hauteur=100))
+            for cle, icone, couleur, valeur, libelle in cartes])
 
-    def _cartes(self, d: DonneesTableauDeBordEnseignant) -> ft.Control:
-        s = d.statistiques
-        taux = f"{s.taux_presence}%" if s.taux_presence is not None else "—"
-        detail_taux = f"Sur {s.total_presences} présence(s) enregistrée(s)" if s.total_presences else "Aucune présence enregistrée"
-        cartes = [
-            carte_statistique(ft.Icons.SCHOOL_OUTLINED, "Mes étudiants", str(s.etudiants), "Dans mes listes", Couleurs.PRIMAIRE, cle="carte-etudiants"),
-            carte_statistique(ft.Icons.FACT_CHECK_OUTLINED, "Taux de présence", taux, detail_taux, Couleurs.SUCCES, cle="carte-taux"),
-            carte_statistique(ft.Icons.CANCEL_OUTLINED, "Absences", str(s.absents), "Absences enregistrées", Couleurs.DANGER, cle="carte-absences"),
-            carte_statistique(ft.Icons.EVENT_AVAILABLE_OUTLINED, "Séances réalisées", str(s.seances_realisees), "Rapports de présence saisis", Couleurs.INFO, cle="carte-seances"),
-        ]
-        return ft.ResponsiveRow(spacing=Espaces.L, run_spacing=Espaces.L,
-                                controls=[ft.Container(col=_colonnes(sm=6, xl=3), content=c) for c in cartes])
+    def _titre(self, icone, titre: str, section: str | None = None) -> ft.Control:
+        controles = [ft.Icon(icone, color=s.VIOLET, size=22), _texte(titre, 16, gras=True, expand=True)]
+        if section:
+            controles.append(ft.Container(
+                bgcolor=s.PALE, border_radius=12, padding=ft.Padding.symmetric(horizontal=12, vertical=5), ink=True,
+                on_click=lambda e: self._naviguer(section), content=ft.Row(tight=True, spacing=4, controls=[
+                    _texte("Voir tout", 12, s.VIOLET_FONCE, True),
+                    ft.Icon(ft.Icons.ARROW_FORWARD, size=14, color=s.VIOLET_FONCE)])))
+        return ft.Row(spacing=10, controls=controles)
 
-    # ---------- sections ------------------------------------------------------------------------------------
-    def _section_seances(self, d: DonneesTableauDeBordEnseignant) -> ft.Control:
-        if d.prochaines_seances:
-            contenu = ft.Column(spacing=Espaces.M - 2, controls=[self._ligne_seance(s) for s in d.prochaines_seances])
+    def _emploi(self, jour: date) -> ft.Control:
+        seances = self._accueil.seances_du(self._id, jour)
+        lignes: list[ft.Control] = []
+        if seances:
+            quand = date.fromisoformat(seances[0]["date"])
+            if quand != jour:
+                lignes.append(_texte(f"Prochain jour : {JOURS_LONGS[quand.weekday()]} {quand:%d/%m}", 12, s.DOUX))
         else:
-            contenu = etat_vide(
-    ft.Icons.EVENT_AVAILABLE_OUTLINED,
-    "Aucune séance à venir",
-    "Aucune séance future n’est enregistrée.",
-)
-        return section("Prochaines séances", ft.Icons.CALENDAR_MONTH_OUTLINED, contenu,
-                       detail=f"{len(d.prochaines_seances)} à venir" if d.prochaines_seances else None,
-                       couleur=Couleurs.PRIMAIRE, cle="section-seances")
-
-    def _ligne_seance(self, s: SeanceAVenir) -> ft.Control:
-        icone, couleur = TYPES_DE_COURS.get(s.type.upper(), (ft.Icons.AUTO_STORIES_OUTLINED, Couleurs.INFO))
-
-        def detail(i, t):
-            return ft.Row(spacing=5, tight=True, controls=[ft.Icon(i, size=14, color=Couleurs.TEXTE_DOUX), ft.Text(t, size=12, color=Couleurs.TEXTE_DOUX)])
-        return ft.Container(
-            border=ft.Border.all(1, Couleurs.BORDURE), border_radius=Rayons.MOYEN, padding=Espaces.M - 2, bgcolor=Couleurs.CARTE,
-            content=ft.Row(spacing=Espaces.M, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
-                icone_teintee(icone, couleur, 44),
-                ft.Column(spacing=6, expand=True, controls=[
-                    ft.Text(f"{s.matiere} ({s.type})", size=14.5, weight=ft.FontWeight.BOLD, color=couleur),
-                    ft.Row(spacing=Espaces.M, wrap=True, run_spacing=4, controls=[
-                        detail(ft.Icons.CALENDAR_TODAY_OUTLINED, s.jour), detail(ft.Icons.SCHEDULE, f"{s.debut} - {s.fin}"),
-                        detail(ft.Icons.PLACE_OUTLINED, f"Salle {s.salle}"), detail(ft.Icons.GROUPS_OUTLINED, s.classe)]),
-                ]),
-            ]))
-
-    def _ligne_etudiant(self, e: EtudiantAbsences, couleur: str) -> ft.Control:
-        return ft.Container(
-            bgcolor=Couleurs.FOND, border=ft.Border.all(1, Couleurs.BORDURE), border_radius=Rayons.MOYEN,
-            padding=ft.Padding.symmetric(horizontal=Espaces.M - 2, vertical=10),
-            content=ft.Row(spacing=Espaces.M - 2, controls=[
-                ft.Icon(ft.Icons.CANCEL, color=couleur, size=22),
+            lignes.append(_texte("Aucune séance à venir", 13, s.DOUX))
+        for x in seances:
+            lignes.append(ft.Row(spacing=10, controls=[
+                ft.Container(bgcolor=s.PALE, border_radius=8, padding=ft.Padding.symmetric(horizontal=8, vertical=10),
+                             content=_texte(f"{x['debut']} – {x['fin']}", 11.5, gras=True)),
                 ft.Column(spacing=1, expand=True, controls=[
-                    ft.Text(e.nom_complet, size=13.5, weight=ft.FontWeight.W_600, color=Couleurs.TEXTE),
-                    ft.Text(f"{e.absences} absence(s) sur {e.seances} séance(s) - Matricule {e.matricule}", size=12, color=Couleurs.TEXTE_DOUX)]),
-                pastille(f"{e.taux_absence}%", couleur),
-            ]))
+                    _texte(x["matiere"], 12.5, gras=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    _texte(x["groupe"] or "—", 12, s.DOUX)]),
+                ft.Container(bgcolor=s.PALE, border_radius=8, padding=6,
+                             content=_texte(f"Salle {x['salle']}", 11, gras=True))]))
+        return _carte(ft.Column(spacing=10, controls=[
+            self._titre(ft.Icons.CALENDAR_MONTH, "Mon Emploi du Temps", "emploi_du_temps"),
+            ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, controls=lignes)]),
+            hauteur=300, cle="section-emploi")
 
-    def _section_alertes(self, d: DonneesTableauDeBordEnseignant) -> ft.Control:
-        if d.alertes:
-            contenu = ft.Column(spacing=Espaces.S, controls=[self._ligne_etudiant(e, Couleurs.DANGER) for e in d.alertes])
-        else:
-            contenu = etat_vide(ft.Icons.CHECK_CIRCLE_OUTLINE, "Aucun étudiant n'a atteint le seuil d'alerte", f"Seuil : {d.seuil_alerte} absences")
-        return section("Alertes d'absences", ft.Icons.WARNING_AMBER_OUTLINED, contenu,
-                       detail=f"{len(d.alertes)} étudiant(s)" if d.alertes else None,
-                       couleur=Couleurs.DANGER if d.alertes else Couleurs.AVERTISSEMENT, cle="section-alertes")
+    def _acces(self) -> ft.Control:
+        def tuile(libelle: str, icone, section: str) -> ft.Control:
+            return ft.Container(
+                expand=True, height=106, bgcolor=s.PALE, border_radius=12, ink=True, padding=6,
+                alignment=ft.Alignment.CENTER, on_click=lambda e: self._naviguer(section), key=f"acces-{libelle}",
+                content=ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                  alignment=ft.MainAxisAlignment.CENTER, spacing=4, controls=[
+                                      ft.Icon(icone, color=s.VIOLET, size=30),
+                                      _texte(libelle, 12, gras=True, text_align=ft.TextAlign.CENTER)]))
 
-    def _section_absents(self, d: DonneesTableauDeBordEnseignant) -> ft.Control:
-        if d.etudiants_plus_absents:
-            contenu = ft.Column(spacing=Espaces.S, controls=[self._ligne_etudiant(e, Couleurs.AVERTISSEMENT) for e in d.etudiants_plus_absents])
-        else:
-            contenu = etat_vide(ft.Icons.INBOX_OUTLINED, "Aucune absence enregistrée")
-        return section("Étudiants les plus absents", ft.Icons.PERSON_OFF_OUTLINED, contenu,
-                       detail=f"{len(d.etudiants_plus_absents)} étudiant(s)" if d.etudiants_plus_absents else None,
-                       couleur=Couleurs.AVERTISSEMENT, cle="section-absents")
+        return _carte(ft.Column(spacing=10, controls=[
+            ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.BOLT, color=ft.Colors.WHITE),
+                                        _texte("Actions Rapides", 16, ft.Colors.WHITE, True)]),
+            ft.Row(spacing=8, controls=[tuile(*a) for a in ACCES[:3]]),
+            ft.Row(spacing=8, controls=[tuile(*a) for a in ACCES[3:]])]),
+            hauteur=300, fond=s.VIOLET_FONCE, cle="section-acces")
 
-    # ---------- graphiques (composants partagés de commun/utils/graphiques.py) ---------------------------
-    def _graphique_matieres(self, d: DonneesTableauDeBordEnseignant) -> ft.Control:
-        return section("Présence par matière (%)", ft.Icons.AUTO_STORIES_OUTLINED,
-                       barres_horizontales(d.presence_par_matiere, vide="Aucune présence enregistrée"),
-                       couleur=Couleurs.PRIMAIRE, cle="graphique-matieres", hauteur_contenu=HAUTEUR_GRAPHIQUE)
+    def _statistiques(self, jour: date) -> ft.Control:
+        depuis = {"semaine": jour - timedelta(days=(jour.weekday() + 1) % 7), "mois": jour.replace(day=1),
+                  "tout": None}[self.periode]
+        r = self._accueil.repartition(self._id, depuis.isoformat() if depuis else "")
+        total = r["presents"] + r["retards"] + r["absents"]
+        parts = [("Présents", r["presents"], s.VERT), ("En retard", r["retards"], s.ORANGE),
+                 ("Absents", r["absents"], s.ROUGE)]
 
-    def _graphique_evolution(self, d: DonneesTableauDeBordEnseignant) -> ft.Control:
-        return section("Évolution de la présence (%)", ft.Icons.INSERT_CHART_OUTLINED,
-                       colonnes(d.evolution, vide="Aucune présence enregistrée"),
-                       couleur=Couleurs.ACCENT, cle="graphique-evolution", hauteur_contenu=HAUTEUR_GRAPHIQUE)
+        def pourcent(n: int) -> str:
+            return f"{round(100 * n / total)}%" if total else "—"
 
-    def _graphique_presences(self, d: DonneesTableauDeBordEnseignant) -> ft.Control:
-        return section("Présences", ft.Icons.FACT_CHECK_OUTLINED,
-                       jauge_presence(d.statistiques.presents, d.statistiques.absents),
-                       couleur=Couleurs.SUCCES, cle="graphique-presences", hauteur_contenu=HAUTEUR_GRAPHIQUE)
+        trait = lambda couleur: ft.Paint(style=ft.PaintingStyle.STROKE, stroke_width=14, color=couleur)
+        arcs, angle = [cv.Arc(8, 8, 104, 104, 0, 2 * math.pi, paint=trait(s.PALE))], -math.pi / 2
+        for _, n, couleur in parts:
+            if n:
+                balayage = 2 * math.pi * n / total
+                arcs.append(cv.Arc(8, 8, 104, 104, angle, balayage, paint=trait(couleur)))
+                angle += balayage
+        anneau = ft.Stack(width=120, height=120, controls=[
+            cv.Canvas(width=120, height=120, shapes=arcs),
+            ft.Container(width=120, height=120, alignment=ft.Alignment.CENTER, content=ft.Column(
+                tight=True, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                    _texte(pourcent(r["presents"] + r["retards"]), 22, gras=True), _texte("Présence", 11, s.DOUX)]))])
+        legende = ft.Column(expand=True, spacing=10, controls=[
+            ft.Row(controls=[ft.Container(width=11, height=11, border_radius=6, bgcolor=c), _texte(nom, 12.5, expand=True),
+                             _texte(pourcent(n), 12.5, gras=True)]) for nom, n, c in parts])
+        jours = self._accueil.tendance(self._id, jour)
+        barres = ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.END,
+                        controls=[ft.Column(spacing=2, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                            controls=[ft.Container(width=14, height=3 + 0.3 * (taux or 0), border_radius=4,
+                                                                   bgcolor=s.VIOLET if taux is not None else s.BORD,
+                                                                   tooltip=f"{taux} %" if taux is not None else "Aucune donnée"),
+                                                      _texte(JOURS[j.weekday()], 10.5, s.DOUX)])
+                                  for j, taux in jours])
+        choix = ft.PopupMenuButton(
+            content=ft.Container(border=ft.Border.all(1, s.BORD), border_radius=12,
+                                 padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                                 content=ft.Row(tight=True, spacing=2, controls=[
+                                     _texte(PERIODES[self.periode], 11.5),
+                                     ft.Icon(ft.Icons.KEYBOARD_ARROW_DOWN, size=16, color=s.ENCRE)])),
+            items=[ft.PopupMenuItem(content=libelle, on_click=lambda e, c=cle: self.choisir_periode(c))
+                   for cle, libelle in PERIODES.items()])
+        return _carte(ft.Column(spacing=8, controls=[
+            ft.Row(controls=[ft.Icon(ft.Icons.BAR_CHART, color=s.VIOLET),
+                             _texte("Statistiques", 16, gras=True, expand=True), choix]),
+            ft.Row(spacing=16, controls=[anneau, legende]), barres]), hauteur=300, cle="section-statistiques")
 
-    def _pied(self) -> ft.Control:
-        return ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=8, controls=[
-            ft.Icon(ft.Icons.CIRCLE, size=10, color=Couleurs.SUCCES),
-            ft.Text("Actualisation automatique activée", size=11.5, color=Couleurs.TEXTE_DOUX)])
+    def _prochaines(self, d) -> ft.Control:
+        lignes = [ft.Row(spacing=12, controls=[
+            ft.Icon(ft.Icons.CIRCLE, size=12, color=s.VIOLET),
+            ft.Column(spacing=0, expand=True, controls=[
+                _texte(f"{x.jour} – {x.debut[:5]}", 13, gras=True),
+                _texte(f"{x.matiere} – {x.classe} – salle {x.salle}", 12, s.DOUX, max_lines=1,
+                       overflow=ft.TextOverflow.ELLIPSIS)])]) for x in d.prochaines_seances[:3]]
+        return _carte(ft.Column(spacing=10, controls=[
+            self._titre(ft.Icons.SCHEDULE, "Prochaines Séances", "emploi_du_temps"),
+            *(lignes or [_texte("Aucune séance à venir", 13, s.DOUX)])]), hauteur=200, cle="section-seances")
+
+    def _activite(self, instant: datetime) -> ft.Control:
+        icones = {"correction": (ft.Icons.SETTINGS, s.VIOLET), "presence": (ft.Icons.CHECK_CIRCLE, s.VERT),
+                  "action": (ft.Icons.INFO, s.BLEU)}
+
+        def depuis(quand: str) -> str:
+            try:
+                secondes = (instant - datetime.fromisoformat(quand)).total_seconds()
+            except ValueError:
+                return ""
+            if secondes < 3600:
+                return f"Il y a {max(1, int(secondes // 60))} min"
+            if secondes < 86400:
+                return f"Il y a {int(secondes // 3600)} h"
+            return f"Il y a {int(secondes // 86400)} j"
+
+        lignes = [ft.Row(spacing=10, controls=[
+            ft.Icon(icones[a["genre"]][0], color=icones[a["genre"]][1], size=20),
+            _texte(a["texte"], 12.5, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+            _texte(depuis(a["quand"]), 11.5, s.DOUX)]) for a in self._accueil.activite(self._id)]
+        return _carte(ft.Column(spacing=12, controls=[
+            self._titre(ft.Icons.LIST, "Activité Récente", "saisie_presence"),
+            *(lignes or [_texte("Aucune activité enregistrée", 13, s.DOUX)])]), hauteur=200, cle="section-activite")
+
+    def _absences(self, titre: str, etudiants, vide: str, cle: str) -> ft.Control:
+        lignes = [ft.Row(controls=[
+            _texte(e.nom_complet, 13, gras=True, expand=True), _texte(f"{e.absences} absence(s)", 12, s.DOUX),
+            _texte(f"{e.taux_absence}%", 12.5, s.ROUGE, True)]) for e in etudiants]
+        return _carte(ft.Column(spacing=8, controls=[
+            self._titre(ft.Icons.WARNING_AMBER, titre), *(lignes or [_texte(vide, 13, s.DOUX)])]), cle=cle)
 
 
-def creer_tableau_de_bord(page: ft.Page, id_enseignant: int) -> ft.Control:
-    """Fabrique du tableau de bord de l'enseignant connecté (à brancher sur la section « Tableau de bord »)."""
-    return TableauDeBordView(page, TableauDeBordController(id_enseignant)).racine
+def creer_tableau_de_bord(page: ft.Page, id_enseignant: int,
+                          naviguer: Callable[[str], None] | None = None) -> ft.Control:
+    """Fabrique de l'accueil de l'enseignant connecté."""
+    return TableauDeBordView(page, TableauDeBordController(id_enseignant), id_enseignant, naviguer).racine

@@ -15,6 +15,7 @@ import flet as ft
 from app_enseignant.controllers.connexion_controller import ConnexionController
 from app_enseignant.navigation import CLE_TABLEAU_DE_BORD, creer_sections
 from app_enseignant.views.connexion_view import ConnexionView
+from app_enseignant.views.coque_enseignant import CoqueEnseignant
 from commun.repositories.planning import generer_seances
 from commun.database.connexion import exiger_format_courant
 from commun.utils.coque import CoquePrincipale
@@ -59,8 +60,9 @@ class Application:
     def ouvrir_session(self, compte: dict) -> None:
         """Ouvre l'espace de l'enseignant directement sur son tableau de bord."""
         self.vue_connexion = None
-        self.coque = CoquePrincipale(
+        self.coque = CoqueEnseignant(
             self.page,
+            id_enseignant=compte["id"],
             nom_systeme=NOM_SYSTEME,
             role=ROLE,
             nom_utilisateur=nom_affiche(compte),

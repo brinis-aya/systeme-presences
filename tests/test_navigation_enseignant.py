@@ -9,20 +9,21 @@ from commun.utils.navigation import grouper, valider_sections
 from tests.outils_ui import FaussePage
 
 
-def test_cinq_sections_dans_l_ordre():
+def test_les_sections_dans_l_ordre():
     sections = creer_sections(1)
     assert [s.cle for s in sections] == list(CLES)
     assert all(s.libelle and s.titre and s.sous_titre and s.icone and s.fabrique for s in sections)
-    assert len({s.icone for s in sections}) == 5
+    assert len({s.icone for s in sections}) == 6
     valider_sections(sections)
 
 
 def test_groupes_du_menu():
     assert [(g, [s.cle for s in l]) for g, l in grouper(creer_sections(1))] == [
         ("", ["tableau_de_bord"]),
-        ("Enseignement", ["emploi_du_temps", "etudiants"]),
+        ("Enseignement", ["emploi_du_temps"]),
         ("Présences", ["saisie_presence"]),
-        ("Compte", ["profil"]),
+        ("Enseignement", ["etudiants"]),
+        ("Compte", ["notifications", "profil"]),
     ]
 
 

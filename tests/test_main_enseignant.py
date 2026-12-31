@@ -61,8 +61,8 @@ def test_connexion_reussie_ouvre_le_tableau_de_bord(base):
     assert len(page.controls) == 1
     contenu = textes(page.controls[0])
     assert "Zone de contenu" not in contenu                     # plus d'écran provisoire
-    assert "Tableau de bord" in contenu and "Aya MEKEMECHE" in contenu and "Enseignant" in contenu
-    assert any("Mis à jour à" in t for t in contenu)            # le vrai tableau de bord est affiché
+    assert "Tableau de bord" in contenu and "Bonjour Aya MEKEMECHE" in contenu
+    assert "Mon Emploi du Temps" in contenu and "Actions Rapides" in contenu   # le vrai accueil est affiché
 
 
 def test_deconnexion_ramene_a_la_connexion(base):
