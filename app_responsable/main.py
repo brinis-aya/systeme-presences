@@ -13,6 +13,7 @@ from app_responsable.controllers.connexion_controller import ConnexionController
 from app_responsable.views.connexion_view import ConnexionView
 from app_responsable.contexte import ContexteResponsable
 from app_responsable.navigation import sections_pour
+from app_responsable.views.coque_responsable import CoqueResponsable
 from commun.repositories.planning import generer_seances
 from commun.database.connexion import exiger_format_courant
 from commun.models.compte import CompteResponsable
@@ -50,7 +51,7 @@ class Application:
         self.compte = compte
         self._vue_connexion = None
         self.page.title = TITRE_SESSION
-        self.coque = CoquePrincipale(
+        self.coque = CoqueResponsable(
             self.page, nom_systeme="Système de Présence", role="Responsable", nom_utilisateur=compte.libelle,
             sections=sections_pour(ContexteResponsable(compte)), on_deconnexion=self.deconnecter)
         self.page.controls.clear()

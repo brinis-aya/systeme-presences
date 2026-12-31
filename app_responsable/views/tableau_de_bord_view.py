@@ -15,10 +15,11 @@ from app_responsable.controllers.tableau_de_bord_controller import (
 )
 from commun.models.tableau_de_bord import CoursEnCours, DonneesTableauDeBord
 from commun.utils.composants import (
-    ZoneVivante, afficher_bandeau, bandeau_message, carte_statistique, etat_vide, icone_teintee, pastille, section, teinte,
+    ZoneVivante, afficher_bandeau, bandeau_message, etat_vide, icone_teintee, pastille, section as _section, teinte,
 )
+from commun.utils import style_faculte as s
 from commun.utils.graphiques import barres_horizontales, colonnes, jauge_presence
-from commun.utils.theme import Couleurs, Espaces, Rayons, ombre_carte
+from commun.utils.theme import Couleurs, Espaces, Rayons
 
 INTERVALLE_ACTUALISATION_S = 60
 HAUTEUR_GRAPHIQUE = 215      # même hauteur pour les trois graphiques alignés
@@ -39,6 +40,29 @@ ACCES_RAPIDE = (   # (icône, titre, sous-titre Java, clé de section)
 
 def _colonnes(*, xs=12, sm=None, lg=None, xl=None) -> dict:
     return {k: v for k, v in (("xs", xs), ("sm", sm), ("lg", lg), ("xl", xl)) if v is not None}
+
+
+def _au_theme(carte: ft.Container) -> ft.Container:
+    carte.border, carte.border_radius, carte.shadow = ft.Border.all(1, s.BORD), 14, None
+    return carte
+
+
+def section(*args, **kwargs) -> ft.Container:
+    return _au_theme(_section(*args, **kwargs))
+
+
+def carte_statistique(icone, titre: str, valeur: str, detail: str, couleur: str, *, cle: str) -> ft.Container:
+    """Mêmes informations qu'auparavant, présentées comme sur la maquette (pastille ronde colorée)."""
+    return ft.Container(
+        key=cle, bgcolor=s.CARTE, border_radius=14, padding=16, border=ft.Border.all(1, s.BORD),
+        content=ft.Row(spacing=16, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+            ft.Container(width=56, height=56, border_radius=28, bgcolor=couleur, alignment=ft.Alignment.CENTER,
+                         content=ft.Icon(icone, color=ft.Colors.WHITE, size=28)),
+            ft.Column(spacing=0, expand=True, controls=[
+                ft.Text(titre, size=12.5, color=s.DOUX, no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS),
+                ft.Text(valeur, size=28, weight=ft.FontWeight.BOLD, color=s.ENCRE, no_wrap=True, key=f"{cle}-valeur"),
+                ft.Text(detail, size=11.5, color=couleur, weight=ft.FontWeight.W_500, no_wrap=True,
+                        overflow=ft.TextOverflow.ELLIPSIS)])]))
 
 
 class TableauDeBordView:
@@ -86,6 +110,8 @@ class TableauDeBordView:
             return [bandeau, etat_vide(ft.Icons.ERROR_OUTLINE, "Les statistiques sont indisponibles pour le moment")]
         d = resultat.donnees
         return [
+            ft.Row(controls=[ft.Image(src=s.image("banniere_batiment.png"), expand=True, fit=ft.BoxFit.FIT_WIDTH,
+                                      border_radius=14)]),
             self._entete(d),
             self._cartes(d),
             ft.ResponsiveRow(spacing=Espaces.L, run_spacing=Espaces.L, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
@@ -203,15 +229,16 @@ class TableauDeBordView:
         def carte(icone, titre, sous_titre, cle):
             return ft.Container(
                 col=_colonnes(sm=6, lg=4), key=f"acces-{cle}", on_click=lambda e, c=cle: self._naviguer(c), ink=True,
-                bgcolor=Couleurs.CARTE, border_radius=Rayons.MOYEN, border=ft.Border.all(1, Couleurs.BORDURE), padding=Espaces.M, shadow=ombre_carte(),
+                bgcolor=s.PALE, border_radius=12, padding=Espaces.M,
                 content=ft.Row(spacing=Espaces.M, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-                    icone_teintee(icone, Couleurs.PRIMAIRE, 44),
-                    ft.Column(spacing=1, expand=True, controls=[ft.Text(titre, size=14, weight=ft.FontWeight.BOLD, color=Couleurs.TEXTE),
-                                                                ft.Text(sous_titre, size=12, color=Couleurs.TEXTE_DOUX)]),
-                    ft.Icon(ft.Icons.CHEVRON_RIGHT, color=Couleurs.TEXTE_DOUX)]))
-        return ft.Column(spacing=Espaces.M, controls=[
-            ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.BOLT, color=Couleurs.PRIMAIRE, size=20), ft.Text("Accès rapide", size=17, weight=ft.FontWeight.BOLD, color=Couleurs.TEXTE)]),
-            ft.ResponsiveRow(spacing=Espaces.M, run_spacing=Espaces.M, controls=[carte(*a) for a in ACCES_RAPIDE])])
+                    ft.Icon(icone, color=s.VIOLET, size=30),
+                    ft.Column(spacing=1, expand=True, controls=[ft.Text(titre, size=14, weight=ft.FontWeight.BOLD, color=s.ENCRE),
+                                                                ft.Text(sous_titre, size=12, color=s.DOUX)]),
+                    ft.Icon(ft.Icons.CHEVRON_RIGHT, color=s.DOUX)]))
+        return ft.Container(bgcolor=s.VIOLET_FONCE, border_radius=14, padding=Espaces.M, content=ft.Column(spacing=Espaces.M, controls=[
+            ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.BOLT, color=ft.Colors.WHITE, size=20),
+                                        ft.Text("Accès rapide", size=17, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)]),
+            ft.ResponsiveRow(spacing=Espaces.M, run_spacing=Espaces.M, controls=[carte(*a) for a in ACCES_RAPIDE])]))
 
     def _pied(self) -> ft.Control:
         return ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=8, controls=[
