@@ -20,24 +20,16 @@ class AccueilRepository:
             cx.close()
 
     def indicateurs(self, enseignant: int, jour: date) -> dict:
+        """Séances de la semaine (dimanche à samedi), présents du jour et absences de l'enseignant."""
+        dimanche = jour - timedelta(days=(jour.weekday() + 1) % 7)
         return self._lire(
             f"""SELECT
-                 (SELECT COUNT(*) FROM seance WHERE idenseignant = ? AND substr(date, 1, 7) = ?) AS seances_mois,
+                 (SELECT COUNT(*) FROM seance WHERE idenseignant = ? AND date BETWEEN ? AND ?) AS seances_semaine,
                  (SELECT COUNT(*) FROM presence p JOIN seance s USING(idseance)
-                   WHERE s.idenseignant = ? AND s.date = ? AND p.statut IN {PRESENT}) AS presents_jour""",
-            (enseignant, jour.isoformat()[:7], enseignant, jour.isoformat()))[0]
-
-    def seances_du(self, enseignant: int, jour: date) -> list[dict]:
-        """Séances du jour ; à défaut, celles du prochain jour qui en comporte."""
-        return self._lire(
-            """SELECT s.date, substr(s.heuredebut, 1, 5) AS debut, substr(s.heurefin, 1, 5) AS fin,
-                      m.nom AS matiere, sa.nom AS salle,
-                      (SELECT group_concat(l.nom, ', ') FROM seanceliste sl JOIN liste l USING(idliste)
-                        WHERE sl.idseance = s.idseance) AS groupe
-               FROM seance s JOIN matiere m USING(idmatiere) JOIN salle sa USING(idsalle)
-               WHERE s.idenseignant = ? AND s.date =
-                     (SELECT MIN(date) FROM seance WHERE idenseignant = ? AND date >= ?)
-               ORDER BY s.heuredebut""", (enseignant, enseignant, jour.isoformat()))
+                   WHERE s.idenseignant = ? AND s.date = ? AND p.statut IN {PRESENT}) AS presents_jour,
+                 (SELECT COUNT(*) FROM seance WHERE idenseignant = ? AND etat = 'ENSEIGNANT_ABSENT') AS mes_absences""",
+            (enseignant, dimanche.isoformat(), (dimanche + timedelta(days=6)).isoformat(),
+             enseignant, jour.isoformat(), enseignant))[0]
 
     def repartition(self, enseignant: int, depuis: str) -> dict:
         """Présents, en retard et absents depuis une date (chaîne vide : depuis le début)."""

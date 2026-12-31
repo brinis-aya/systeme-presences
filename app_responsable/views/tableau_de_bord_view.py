@@ -23,6 +23,7 @@ from commun.utils.theme import Couleurs, Espaces, Rayons
 
 INTERVALLE_ACTUALISATION_S = 60
 HAUTEUR_GRAPHIQUE = 215      # même hauteur pour les trois graphiques alignés
+HAUTEUR_CENTRALE = 270       # cartes placées de part et d'autre de l'accès rapide
 
 COULEUR_CHARGE = {"aucun": Couleurs.TEXTE_DOUX, "faible": Couleurs.INFO, "moyen": Couleurs.AVERTISSEMENT, "eleve": Couleurs.DANGER}
 TYPES_DE_COURS = {   # icône et couleur par type (TD / TP / autres), comme en Java
@@ -112,11 +113,11 @@ class TableauDeBordView:
         return [
             ft.Row(controls=[ft.Image(src=s.image("banniere_batiment.png"), expand=True, fit=ft.BoxFit.FIT_WIDTH,
                                       border_radius=14)]),
-            self._entete(d),
             self._cartes(d),
             ft.ResponsiveRow(spacing=Espaces.L, run_spacing=Espaces.L, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
-                ft.Container(col=_colonnes(lg=7), content=self._section_cours(d)),
-                ft.Container(col=_colonnes(lg=5), content=self._section_salles(d)),
+                ft.Container(col=_colonnes(lg=4), content=self._section_cours(d)),
+                ft.Container(col=_colonnes(lg=4), content=self._acces_rapide()),
+                ft.Container(col=_colonnes(lg=4), content=self._section_salles(d)),
             ]),
             ft.ResponsiveRow(spacing=Espaces.L, run_spacing=Espaces.L, vertical_alignment=ft.CrossAxisAlignment.START, controls=[
                 ft.Container(col=_colonnes(sm=12, lg=4), content=self._graphique_classes(d)),
@@ -124,18 +125,8 @@ class TableauDeBordView:
                 ft.Container(col=_colonnes(sm=12, lg=4), content=self._graphique_presences(d)),
             ]),
             self._section_activite(d),
-            self._acces_rapide(),
-            self._pied(),
             ft.Container(height=Espaces.L),
         ]
-
-    def _entete(self, d: DonneesTableauDeBord) -> ft.Control:
-        return ft.Row(vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-            ft.Icon(ft.Icons.CALENDAR_TODAY_OUTLINED, color=Couleurs.PRIMAIRE, size=18),
-            ft.Text(date_en_francais(d.instant), size=15, weight=ft.FontWeight.W_600, color=Couleurs.TEXTE, key="date-du-jour"),
-            ft.Container(expand=True),
-            ft.Text(f"Mis à jour à {d.heure}", size=12, color=Couleurs.TEXTE_DOUX, key="heure-maj"),
-        ])
 
     def _cartes(self, d: DonneesTableauDeBord) -> ft.Control:
         s = d.statistiques
@@ -167,7 +158,7 @@ class TableauDeBordView:
             contenu = ft.Column(spacing=Espaces.M - 2, controls=[self._ligne_cours(c) for c in d.cours_en_cours])
         else:
             contenu = etat_vide(ft.Icons.EVENT_AVAILABLE_OUTLINED, "Aucun cours en cours actuellement", f"{d.jour} {d.heure}")
-        return section("Cours en cours", ft.Icons.PLAY_CIRCLE_OUTLINE, contenu, detail=f"{len(d.cours_en_cours)} en session", cle="section-cours",
+        return section("Cours en cours", ft.Icons.PLAY_CIRCLE_OUTLINE, contenu, detail=f"{len(d.cours_en_cours)} en session", cle="section-cours", hauteur_contenu=HAUTEUR_CENTRALE,
                        couleur=COULEUR_CHARGE[niveau_charge(len(d.cours_en_cours))] if d.cours_en_cours else Couleurs.PRIMAIRE)
 
     def _ligne_cours(self, c: CoursEnCours) -> ft.Control:
@@ -200,7 +191,7 @@ class TableauDeBordView:
                 content=ft.Row(spacing=10, controls=[ft.Icon(ft.Icons.CHECK_CIRCLE, color=Couleurs.SUCCES, size=20),
                                                      ft.Text(nom, size=13.5, weight=ft.FontWeight.W_600, color=Couleurs.TEXTE, expand=True),
                                                      pastille("Libre", Couleurs.SUCCES)])) for nom in s.libres])
-        return section(f"Salles libres ({s.nb_libres}/{s.total}) - {d.heure}", ft.Icons.MEETING_ROOM_OUTLINED, contenu, couleur=Couleurs.SUCCES, cle="section-salles")
+        return section(f"Salles libres ({s.nb_libres}/{s.total}) - {d.heure}", ft.Icons.MEETING_ROOM_OUTLINED, contenu, couleur=Couleurs.SUCCES, cle="section-salles", hauteur_contenu=HAUTEUR_CENTRALE)
 
     def _graphique_classes(self, d: DonneesTableauDeBord) -> ft.Control:
         return section("Étudiants par classe", ft.Icons.GROUPS_OUTLINED, barres_horizontales(d.etudiants_par_classe, vide="Aucun étudiant inscrit"), couleur=Couleurs.PRIMAIRE, cle="graphique-classes", hauteur_contenu=HAUTEUR_GRAPHIQUE)
@@ -226,24 +217,23 @@ class TableauDeBordView:
         return section("Activité récente", ft.Icons.HISTORY, contenu, detail=f"{len(d.activites)} dernière(s)" if d.activites else None, couleur=Couleurs.PRIMAIRE, cle="section-activite")
 
     def _acces_rapide(self) -> ft.Control:
-        def carte(icone, titre, sous_titre, cle):
+        def tuile(icone, titre, sous_titre, cle):
             return ft.Container(
-                col=_colonnes(sm=6, lg=4), key=f"acces-{cle}", on_click=lambda e, c=cle: self._naviguer(c), ink=True,
-                bgcolor=s.PALE, border_radius=12, padding=Espaces.M,
-                content=ft.Row(spacing=Espaces.M, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-                    ft.Icon(icone, color=s.VIOLET, size=30),
-                    ft.Column(spacing=1, expand=True, controls=[ft.Text(titre, size=14, weight=ft.FontWeight.BOLD, color=s.ENCRE),
-                                                                ft.Text(sous_titre, size=12, color=s.DOUX)]),
-                    ft.Icon(ft.Icons.CHEVRON_RIGHT, color=s.DOUX)]))
-        return ft.Container(bgcolor=s.VIOLET_FONCE, border_radius=14, padding=Espaces.M, content=ft.Column(spacing=Espaces.M, controls=[
-            ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.BOLT, color=ft.Colors.WHITE, size=20),
-                                        ft.Text("Accès rapide", size=17, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)]),
-            ft.ResponsiveRow(spacing=Espaces.M, run_spacing=Espaces.M, controls=[carte(*a) for a in ACCES_RAPIDE])]))
-
-    def _pied(self) -> ft.Control:
-        return ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=8, controls=[
-            ft.Icon(ft.Icons.CIRCLE, size=10, color=Couleurs.SUCCES),
-            ft.Text("Synchronisation automatique activée", size=11.5, color=Couleurs.TEXTE_DOUX)])
+                col={"xs": 6, "md": 4}, height=132, key=f"acces-{cle}", on_click=lambda e, c=cle: self._naviguer(c),
+                ink=True, bgcolor=s.PALE, border_radius=12, padding=6, alignment=ft.Alignment.CENTER,
+                content=ft.Column(alignment=ft.MainAxisAlignment.CENTER, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                  spacing=4, controls=[
+                                      ft.Icon(icone, color=s.VIOLET, size=30),
+                                      ft.Text(titre, size=12, weight=ft.FontWeight.BOLD, color=s.ENCRE,
+                                              text_align=ft.TextAlign.CENTER),
+                                      ft.Text(sous_titre, size=10.5, color=s.DOUX, text_align=ft.TextAlign.CENTER)]))
+        return ft.Container(bgcolor=s.VIOLET_FONCE, border_radius=14, padding=Espaces.M, height=HAUTEUR_CENTRALE + 110,
+                            content=ft.Column(spacing=Espaces.M, controls=[
+                                ft.Row(spacing=8, controls=[
+                                    ft.Icon(ft.Icons.BOLT, color=ft.Colors.WHITE, size=20),
+                                    ft.Text("Accès rapide", size=17, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)]),
+                                ft.ResponsiveRow(spacing=8, run_spacing=8, alignment=ft.MainAxisAlignment.CENTER,
+                                                 controls=[tuile(*a) for a in ACCES_RAPIDE])]))
 
 
 def creer_tableau_de_bord(page: ft.Page, naviguer: Callable[[str], None]) -> ft.Control:

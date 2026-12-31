@@ -19,7 +19,6 @@ from commun.utils.composants import ZoneVivante, afficher_bandeau, bandeau_messa
 
 INTERVALLE_ACTUALISATION_S = 60
 JOURS = ("Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim")
-JOURS_LONGS = ("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche")
 PERIODES = {"semaine": "Cette semaine", "mois": "Ce mois", "tout": "Depuis le début"}
 # (libellé, icône, section ouverte) : les six accès, tous vers des écrans existants
 ACCES = (("Saisir\nles présences", ft.Icons.CHECK_CIRCLE_OUTLINE, "saisie_presence"),
@@ -105,9 +104,9 @@ class TableauDeBordView:
             ft.Row(controls=[ft.Image(src=s.image("banniere.png"), expand=True, fit=ft.BoxFit.FIT_WIDTH,
                                       border_radius=14)]),
             self._indicateurs(d, jour),
-            rangee((_col(md=12, lg=4), self._emploi(jour)), (_col(md=6, lg=4), self._acces()),
+            rangee((_col(md=12, lg=4), self._prochaines(d)), (_col(md=6, lg=4), self._acces()),
                    (_col(md=6, lg=4), self._statistiques(jour))),
-            rangee((_col(lg=6), self._prochaines(d)), (_col(lg=6), self._activite(d.instant))),
+            self._activite(d.instant),
             rangee((_col(lg=6), self._absences("Alertes d'absences", d.alertes, f"Aucun étudiant n'a atteint "
                     f"{d.seuil_alerte} absences", "section-alertes")),
                    (_col(lg=6), self._absences("Étudiants les plus absents", d.etudiants_plus_absents,
@@ -119,9 +118,8 @@ class TableauDeBordView:
         plus = self._accueil.indicateurs(self._id, jour)
         st = d.statistiques
         cartes = (("carte-etudiants", ft.Icons.GROUPS, "#8B6CEB", str(st.etudiants), "Étudiants"),
-                  ("carte-seances", ft.Icons.CALENDAR_MONTH, s.BLEU, str(plus["seances_mois"]), "Séances ce mois"),
-                  ("carte-taux", ft.Icons.CHECK_CIRCLE, s.VERT,
-                   f"{st.taux_presence}%" if st.taux_presence is not None else "—", "Taux de présence"),
+                  ("carte-seances", ft.Icons.CALENDAR_MONTH, s.BLEU, str(plus["seances_semaine"]), "Séances cette semaine"),
+                  ("carte-absences", ft.Icons.EVENT_BUSY, s.ROUGE, str(plus["mes_absences"]), "Mes absences"),
                   ("carte-presents", ft.Icons.BAR_CHART, s.ORANGE, str(plus["presents_jour"]), "Présences aujourd'hui"))
         return ft.ResponsiveRow(spacing=14, run_spacing=14, controls=[
             ft.Container(col=_col(sm=6, lg=3), content=_carte(ft.Row(spacing=16, controls=[
@@ -141,29 +139,6 @@ class TableauDeBordView:
                     _texte("Voir tout", 12, s.VIOLET_FONCE, True),
                     ft.Icon(ft.Icons.ARROW_FORWARD, size=14, color=s.VIOLET_FONCE)])))
         return ft.Row(spacing=10, controls=controles)
-
-    def _emploi(self, jour: date) -> ft.Control:
-        seances = self._accueil.seances_du(self._id, jour)
-        lignes: list[ft.Control] = []
-        if seances:
-            quand = date.fromisoformat(seances[0]["date"])
-            if quand != jour:
-                lignes.append(_texte(f"Prochain jour : {JOURS_LONGS[quand.weekday()]} {quand:%d/%m}", 12, s.DOUX))
-        else:
-            lignes.append(_texte("Aucune séance à venir", 13, s.DOUX))
-        for x in seances:
-            lignes.append(ft.Row(spacing=10, controls=[
-                ft.Container(bgcolor=s.PALE, border_radius=8, padding=ft.Padding.symmetric(horizontal=8, vertical=10),
-                             content=_texte(f"{x['debut']} – {x['fin']}", 11.5, gras=True)),
-                ft.Column(spacing=1, expand=True, controls=[
-                    _texte(x["matiere"], 12.5, gras=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                    _texte(x["groupe"] or "—", 12, s.DOUX)]),
-                ft.Container(bgcolor=s.PALE, border_radius=8, padding=6,
-                             content=_texte(f"Salle {x['salle']}", 11, gras=True))]))
-        return _carte(ft.Column(spacing=10, controls=[
-            self._titre(ft.Icons.CALENDAR_MONTH, "Mon Emploi du Temps", "emploi_du_temps"),
-            ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, controls=lignes)]),
-            hauteur=300, cle="section-emploi")
 
     def _acces(self) -> ft.Control:
         def tuile(libelle: str, icone, section: str) -> ft.Control:
@@ -238,7 +213,7 @@ class TableauDeBordView:
                        overflow=ft.TextOverflow.ELLIPSIS)])]) for x in d.prochaines_seances[:3]]
         return _carte(ft.Column(spacing=10, controls=[
             self._titre(ft.Icons.SCHEDULE, "Prochaines Séances", "emploi_du_temps"),
-            *(lignes or [_texte("Aucune séance à venir", 13, s.DOUX)])]), hauteur=200, cle="section-seances")
+            *(lignes or [_texte("Aucune séance à venir", 13, s.DOUX)])]), hauteur=300, cle="section-seances")
 
     def _activite(self, instant: datetime) -> ft.Control:
         icones = {"correction": (ft.Icons.SETTINGS, s.VIOLET), "presence": (ft.Icons.CHECK_CIRCLE, s.VERT),
@@ -260,7 +235,7 @@ class TableauDeBordView:
             _texte(a["texte"], 12.5, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
             _texte(depuis(a["quand"]), 11.5, s.DOUX)]) for a in self._accueil.activite(self._id)]
         return _carte(ft.Column(spacing=12, controls=[
-            self._titre(ft.Icons.LIST, "Activité Récente", "saisie_presence"),
+            self._titre(ft.Icons.LIST, "Activité Récente"),
             *(lignes or [_texte("Aucune activité enregistrée", 13, s.DOUX)])]), hauteur=200, cle="section-activite")
 
     def _absences(self, titre: str, etudiants, vide: str, cle: str) -> ft.Control:

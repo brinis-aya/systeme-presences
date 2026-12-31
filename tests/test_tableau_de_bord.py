@@ -236,10 +236,10 @@ def test_vue_avec_donnees(base, horloge):
     ajouter_presences(base, 1, "2026-12-06 08:00:00", 1, {10: "PRESENT", 11: "ABSENT", 12: "PRESENT"})
     _, v = vue(base)
     t = textes(v.racine)
-    for attendu in ("dimanche 13 décembre 2026", "Mis à jour à 08:30", "Total étudiants", "Total enseignants", "Total listes", "Total séances",
+    for attendu in ("Total étudiants", "Total enseignants", "Total listes", "Total séances",
                     "Taux de présence", "Cours en cours", "Salles libres", "Salles libres (1/2) - 08:30", "Algo (COURS)", "08:00 - 09:30", "Salle B2",
                     "M1 isi", "Alice Durand", "Activité récente", "Pre10 Nom10", "Présent - Algo - 2026-12-06", "Absent - Algo - 2026-12-06",
-                    "Accès rapide", "Synchronisation automatique activée", "67%", "A1", "Libre"):
+                    "Accès rapide", "67%", "A1", "Libre"):
         assert attendu in t, attendu
     valeur = lambda cle: par_cle(v.racine, f"{cle}-valeur").value
     assert [valeur(c) for c in ("carte-etudiants", "carte-enseignants", "carte-listes", "carte-seances", "carte-taux", "carte-cours", "carte-salles")] == ["3", "1", "2", "4", "67%", "1", "1/2"]

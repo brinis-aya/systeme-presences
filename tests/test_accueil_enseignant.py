@@ -45,7 +45,23 @@ def test_accueil_sans_notifications(base):
     app.ouvrir_session({"id": 2, "username": "k", "nom": "Benali", "prenom": "Karim", "email": None})
     racine = app.coque.construire()
     contenu = textes(racine)
-    assert "Bonjour Karim Benali" in contenu and "Mon Emploi du Temps" in contenu
+    assert "Bonjour Karim Benali" in contenu and "Mon Emploi du Temps" not in contenu and "Mes absences" in contenu
     assert par_cle(racine, "carte-presents-valeur").value == "1"
     assert all(section in CLES for _, _, section in ACCES) and len(ACCES) == 6
     assert "Notifications" not in contenu and par_cle(racine, "bouton-notifications") is None
+
+
+def test_entete_du_responsable(base):
+    from app_responsable.main import Application as Responsable
+    from commun.models.compte import CompteResponsable
+    page = MagicMock()
+    page.width, page.height = 1280, 650
+    app = Responsable(page)
+    app.ouvrir_session(CompteResponsable(id=9, username="r", nom="R", prenom="R", email=None))
+    racine = app.coque.construire()
+    contenu = textes(racine)
+    assert "Bonjour Monsieur le Responsable" in contenu and par_cle(racine, "date-du-jour") is not None
+    assert not any("Mis à jour" in t or "Synchronisation" in t for t in contenu)
+    assert par_cle(racine, "pastille-notifications").content.value == "1"
+    app.coque.naviguer("notifications")
+    assert par_cle(app.coque.construire(), "titre-section").value == "Notifications"

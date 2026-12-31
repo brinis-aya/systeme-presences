@@ -14,7 +14,13 @@ CLE_ACCUEIL, CLE_PROFIL = "tableau_de_bord", "profil"
 
 class CoqueFaculte(CoquePrincipale):
     ESPACE = ""                      # « enseignant », « responsable »
-    DATE_SUR_ACCUEIL = True          # False quand l'accueil affiche déjà la date dans son contenu
+
+    def salutation(self) -> str:
+        return f"Bonjour {self._nom_utilisateur}"
+
+    def actions_entete(self) -> list[ft.Control]:
+        """Boutons propres à un espace, placés avant le profil."""
+        return []
 
     def date_du_jour(self) -> str:
         return datetime.now().strftime("%d/%m/%Y")
@@ -36,7 +42,7 @@ class CoqueFaculte(CoquePrincipale):
     def _barre_superieure(self, section: Section) -> ft.Control:
         mobile = self._mode == "mobile"
         accueil = section.cle == CLE_ACCUEIL
-        titre = f"Bonjour {self._nom_utilisateur}" if accueil else section.titre
+        titre = self.salutation() if accueil else section.titre
         sous_titre = f"Bienvenue sur votre espace {self.ESPACE}" if accueil else section.sous_titre
         profil = ft.PopupMenuButton(
             key="bouton-profil", tooltip="Mon compte",
@@ -47,8 +53,7 @@ class CoqueFaculte(CoquePrincipale):
             items=[ft.PopupMenuItem(content="Mon profil", icon=ft.Icons.PERSON_OUTLINE,
                                     on_click=lambda e: self.naviguer(CLE_PROFIL)),
                    ft.PopupMenuItem(content="Déconnexion", icon=ft.Icons.LOGOUT, on_click=self.demander_deconnexion)])
-        date_visible = not mobile and (self.DATE_SUR_ACCUEIL or not accueil)
-        date_du_jour = [] if not date_visible else [
+        date_du_jour = [] if mobile else [
             ft.Icon(ft.Icons.CALENDAR_MONTH, color=s.ENCRE, size=22),
             ft.Text(self.date_du_jour(), size=14, color=s.ENCRE, key="date-du-jour"),
             ft.Container(width=1, height=36, bgcolor=s.BORD, margin=ft.Margin.symmetric(horizontal=12))]
@@ -65,4 +70,4 @@ class CoqueFaculte(CoquePrincipale):
                         *([ft.Icon(ft.Icons.WAVING_HAND, color=s.ORANGE, size=22)] if accueil else [])]),
                     *([] if mobile or not sous_titre else [
                         ft.Text(sous_titre, size=13.5, color=s.DOUX, no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS)])]),
-                *date_du_jour, profil]))
+                *date_du_jour, *self.actions_entete(), profil]))
