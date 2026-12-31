@@ -1,4 +1,4 @@
-"""Lectures de l'accueil et des notifications de l'enseignant (lecture seule)."""
+"""Lectures de l'accueil de l'enseignant (lecture seule)."""
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -76,14 +76,3 @@ class AccueilRepository:
                  SELECT 'action', dateheure, action || COALESCE(' : ' || detail, '')
                  FROM historiqueaction WHERE idutilisateur = ?)
                ORDER BY quand DESC LIMIT ?""", (enseignant, enseignant, enseignant, limite))
-
-    def notifications(self, enseignant: int) -> list[dict]:
-        """Notifications liées aux séances de l'enseignant."""
-        return self._lire(
-            """SELECT n.contenu, n.dateenvoi, n.type, n.statut, s.date, m.nom AS matiere, sa.nom AS salle
-               FROM notification n JOIN seance s USING(idseance) JOIN matiere m USING(idmatiere)
-               JOIN salle sa USING(idsalle) WHERE s.idenseignant = ? ORDER BY n.dateenvoi DESC""", (enseignant,))
-
-    def nb_notifications(self, enseignant: int) -> int:
-        return self._lire("""SELECT COUNT(*) AS n FROM notification n JOIN seance s USING(idseance)
-                             WHERE s.idenseignant = ? AND n.statut IS NOT 'TRAITEE'""", (enseignant,))[0]["n"]

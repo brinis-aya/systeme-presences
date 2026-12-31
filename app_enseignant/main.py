@@ -62,7 +62,6 @@ class Application:
         self.vue_connexion = None
         self.coque = CoqueEnseignant(
             self.page,
-            id_enseignant=compte["id"],
             nom_systeme=NOM_SYSTEME,
             role=ROLE,
             nom_utilisateur=nom_affiche(compte),

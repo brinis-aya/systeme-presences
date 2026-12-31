@@ -1,4 +1,4 @@
-"""Accueil et notifications de l'enseignant : données réelles, navigation des accès rapides."""
+"""Accueil de l'enseignant : données réelles, navigation des accès rapides."""
 from datetime import datetime
 from unittest.mock import MagicMock
 
@@ -38,7 +38,7 @@ def base(tmp_path, monkeypatch):
     monkeypatch.setattr(tableau_de_bord_service, "maintenant", lambda: datetime(2026, 12, 27, 12, 0))
 
 
-def test_accueil_et_notifications(base):
+def test_accueil_sans_notifications(base):
     page = MagicMock()
     page.width, page.height = 1280, 650
     app = Application(page)
@@ -48,5 +48,4 @@ def test_accueil_et_notifications(base):
     assert "Bonjour Karim Benali" in contenu and "Mon Emploi du Temps" in contenu
     assert par_cle(racine, "carte-presents-valeur").value == "1"
     assert all(section in CLES for _, _, section in ACCES) and len(ACCES) == 6
-    app.coque.naviguer("notifications")
-    assert "Salle vide" in textes(app.coque.construire())
+    assert "Notifications" not in contenu and par_cle(racine, "bouton-notifications") is None

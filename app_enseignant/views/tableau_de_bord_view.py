@@ -26,7 +26,7 @@ ACCES = (("Saisir\nles présences", ft.Icons.CHECK_CIRCLE_OUTLINE, "saisie_prese
          ("Consulter\nmes étudiants", ft.Icons.GROUPS, "etudiants"),
          ("Mon emploi\ndu temps", ft.Icons.CALENDAR_MONTH, "emploi_du_temps"),
          ("Exporter\nles présences", ft.Icons.DOWNLOAD, "saisie_presence"),
-         ("Notifications", ft.Icons.NOTIFICATIONS, "notifications"),
+         ("Exporter l'emploi\ndu temps", ft.Icons.FILE_DOWNLOAD_OUTLINED, "emploi_du_temps"),
          ("Mon profil", ft.Icons.PERSON, "profil"))
 
 
