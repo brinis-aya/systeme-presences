@@ -8,7 +8,7 @@ from app_responsable.services.suivi_service import FILTRES_NOTIFICATIONS, SuiviS
 from app_responsable.views.aide import informer
 from commun.utils.composants import bouton_secondaire
 from commun.utils.ecran_liste import Action, Colonne, ConfigListe, EcranListe, Filtre
-from commun.utils.theme import Espaces
+from commun.utils.theme import Couleurs, Espaces
 
 
 class EcranNotifications:
@@ -26,11 +26,13 @@ class EcranNotifications:
             filtres=(Filtre("filtre", "Affichage", lambda: list(FILTRES_NOTIFICATIONS), largeur=220),),
             recherche=None,
             vide="Aucune notification",
+            boutons=(lambda: ft.IconButton(
+                ft.Icons.DONE_ALL, icon_color=Couleurs.PRIMAIRE, tooltip="Tout marquer comme traité",
+                key="bouton-tout-traiter", on_click=self._tout,
+                style=ft.ButtonStyle(bgcolor=Couleurs.CARTE, shape=ft.RoundedRectangleBorder(radius=12),
+                                     side=ft.BorderSide(1, Couleurs.BORDURE), padding=12)),),
         ))
-        self._conteneur = ft.Column(expand=True, spacing=Espaces.M, controls=[
-            ft.Row([bouton_secondaire("Tout marquer comme traité", self._tout, icone=ft.Icons.DONE_ALL)],
-                   alignment=ft.MainAxisAlignment.END),
-            self._liste.construire()])
+        self._conteneur = ft.Column(expand=True, spacing=Espaces.M, controls=[self._liste.construire()])
 
     def construire(self) -> ft.Control:
         return self._conteneur

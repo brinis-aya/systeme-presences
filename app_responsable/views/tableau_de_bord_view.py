@@ -111,7 +111,7 @@ class TableauDeBordView:
             return [bandeau, etat_vide(ft.Icons.ERROR_OUTLINE, "Les statistiques sont indisponibles pour le moment")]
         d = resultat.donnees
         return [
-            ft.Row(controls=[ft.Image(src=s.image("banniere_batiment.png"), expand=True, fit=ft.BoxFit.FIT_WIDTH,
+            ft.Row(controls=[ft.Image(src=s.image("banniere_responsable.png"), expand=True, fit=ft.BoxFit.FIT_WIDTH,
                                       border_radius=14)]),
             self._cartes(d),
             ft.ResponsiveRow(spacing=Espaces.L, run_spacing=Espaces.L, vertical_alignment=ft.CrossAxisAlignment.START, controls=[

@@ -99,6 +99,7 @@ class ConfigListe:
     icone_modifier: ft.IconData = ft.Icons.EDIT_OUTLINED
     vide: str = "Aucun résultat"
     titre_formulaire: Callable[[dict | None], str] = lambda ligne: "Modifier" if ligne else "Ajouter"
+    boutons: tuple[Callable[[], ft.Control], ...] = ()   # boutons propres à l'écran, après les exports
 
 
 class EcranListe:
@@ -276,6 +277,7 @@ class EcranListe:
             outils += [excel, pdf]
         if c.creer:
             outils.append(bouton_ajout(self.ouvrir_formulaire, c.libelle_ajout))
+        outils += [fabrique() for fabrique in c.boutons]
         return ft.Column(expand=True, spacing=Espaces.M, controls=[
             self._barre(outils),
             self.bandeau,

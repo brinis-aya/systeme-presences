@@ -10,6 +10,7 @@ from app_responsable.services.seances_service import SeancesService
 from app_responsable.services.tableau_de_bord_service import JOURS_DE_COURS
 from app_responsable.services.vue_semaine import semaine
 from app_responsable.views.aide import paires
+from app_responsable.views.membres_view import EcranMembres
 from commun.repositories.pedagogie_repository import PedagogieRepository
 from commun.utils.composants import bouton_secondaire, etat_vide
 from commun.utils.ecran_liste import Action, Champ, Colonne, ConfigImport, ConfigListe, EcranListe, Filtre
@@ -213,11 +214,8 @@ class EcranGroupes:
         )
 
     def _ouvrir_membres(self, groupe: dict) -> None:
-        membres = EcranListe(self._page, self._ctx, self._config_membres(groupe)).construire()
-        entete = ft.Row(spacing=Espaces.M, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-            bouton_secondaire("Retour aux groupes", self._revenir, icone=ft.Icons.ARROW_BACK),
-            ft.Text(f"Membres du groupe « {groupe['nom']} »", size=18, weight=ft.FontWeight.BOLD, color=Couleurs.TEXTE)])
-        self._conteneur.content = ft.Column(expand=True, spacing=Espaces.M, controls=[entete, membres])
+        membres = EcranMembres(self._page, self._ctx, self._service, groupe, self._config_membres(groupe), self._revenir)
+        self._conteneur.content = membres.construire()
         self._page.update()
 
     def _revenir(self, e=None) -> None:

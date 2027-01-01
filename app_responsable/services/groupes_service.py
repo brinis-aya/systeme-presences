@@ -68,6 +68,29 @@ class GroupesService:
         self._repo.ajouter_membres(acteur, liste_id, [etudiant_id], f"{etudiant['matricule']} -> {groupe['nom']}")
         return f"{etudiant['prenom']} {etudiant['nom']} ajouté(e) au groupe {groupe['nom']}."
 
+    def hors_groupe(self, liste_id: int) -> list[dict]:
+        return [dict(r) for r in self._repo.hors_groupe(liste_id)]
+
+    def ajouter_membres(self, acteur: CompteResponsable, liste_id: int, etudiant_ids: list[int]) -> str:
+        """Ajoute en une fois les étudiants sélectionnés qui ne sont pas déjà dans la liste."""
+        groupe = self._repo.groupe(liste_id)
+        if groupe is None:
+            raise ErreurMetier("Groupe introuvable.")
+        possibles = {r["id"] for r in self._repo.hors_groupe(liste_id)}
+        ids = [i for i in etudiant_ids if i in possibles]
+        if not ids:
+            raise ErreurMetier("Sélectionnez au moins un étudiant à ajouter.")
+        self._repo.ajouter_membres(acteur, liste_id, ids, f"{len(ids)} étudiant(s) ajouté(s) dans {groupe['nom']}")
+        return f"{len(ids)} étudiant(s) ajouté(s) au groupe {groupe['nom']}."
+
+    def retirer_membres(self, acteur: CompteResponsable, liste_id: int, etudiant_ids: list[int]) -> str:
+        choisis = [m for m in self.membres(liste_id) if m["id"] in set(etudiant_ids)]
+        if not choisis:
+            raise ErreurMetier("Sélectionnez au moins un étudiant à retirer.")
+        for membre in choisis:
+            self.retirer_membre(acteur, liste_id, membre)
+        return f"{len(choisis)} étudiant(s) retiré(s) de la liste."
+
     def retirer_membre(self, acteur: CompteResponsable, liste_id: int, ligne: dict) -> str:
         groupe = self._repo.groupe(liste_id)
         if groupe is None:

@@ -10,8 +10,8 @@ from tests.outils_ui import FaussePage
 
 CLES = ["tableau_de_bord", "etudiants", "enseignants", "listes", "emplois_du_temps", "matieres", "salles", "niveaux_specialites",
         "notifications", "pv", "historique_corrections", "rapports", "parametres", "profil"]
-TITRES = ["Tableau de bord", "Gestion des étudiants", "Gestion des enseignants", "Gestion des listes", "Gestion des emplois du temps",
-          "Gestion des matières", "Gestion des salles", "Gestion des niveaux et spécialités",
+TITRES = ["Tableau de bord", "Consultation des étudiants", "Consultation des enseignants", "Gestion des listes", "Gestion des emplois du temps",
+          "Gestion des matières", "Consultation des salles", "Consultation des niveaux et spécialités",
           "Notifications", "Procès-verbaux (PV)", "Historique des corrections", "Consultation des rapports",
           "Paramètres des seuils", "Mon profil"]
 

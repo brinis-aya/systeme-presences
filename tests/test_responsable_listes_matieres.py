@@ -64,3 +64,23 @@ def test_ecrans_construits(base):
     ecrans = {s.cle: s for s in sections_pour(ContexteResponsable(ACTEUR))}
     for cle in ("listes", "matieres"):
         assert ecrans[cle].fabrique(page, lambda *a: None) is not None
+
+
+def test_membres_en_deux_panneaux(base):
+    from app_responsable.views.membres_view import EcranMembres
+    from app_responsable.views.pedagogie_views import EcranGroupes
+    from commun.repositories.pedagogie_repository import PedagogieRepository
+    service = GroupesService()
+    service.creer(ACTEUR, {"nom": "G1", "niveau_id": "1", "specialite_id": "1"})
+    page = MagicMock()
+    page.width, page.height = 1280, 650
+    groupes = EcranGroupes(page, ContexteResponsable(ACTEUR), service, PedagogieRepository())
+    groupe = service.lister({})[0]
+    ecran = EcranMembres(page, ContexteResponsable(ACTEUR), service, groupe, groupes._config_membres(groupe), lambda e: None)
+    assert ecran.construire() is not None
+    ecran.disponibles.selectionner("tout")
+    ecran.ajouter(sorted(ecran.disponibles.choisis))
+    assert [m["matricule"] for m in ecran.membres.etudiants] == ["0001"] and ecran.disponibles.etudiants == []
+    ecran.membres.basculer(1)
+    ecran.retirer([1])
+    assert ecran.membres.etudiants == [] and len(ecran.disponibles.etudiants) == 1
